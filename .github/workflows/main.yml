@@ -1,4 +1,4 @@
-name: Build Facebook CleanFeed Stage 0
+name: Build Facebook CleanFeed Stage 1
 
 on:
   workflow_dispatch:
@@ -12,13 +12,14 @@ env:
   FACEBOOK_BUILD: "810658357"
   FACEBOOK_IPA_URL: "https://archive.org/download/284882215-536.0.0-decrypted/284882215-536.0.0-decrypted.ipa"
   FACEBOOK_IPA_SHA256: "45ec2628890bc76d1e352e99e055714194cc1487004a0b5a6acb20af2980ac08"
+  FACEBOOK_SHARED_SHA256: "825460c99d5b71dafd5a57ca7e82f405ce33088e908d55b36c4427c502374e4b"
   CYAN_COMMIT: "740d3716dcd98c20c000f12cdb88f1f0b2a533a4"
   CYAN_SHA256: "ac2c49312b27c5717f2c5294eb875ba9f280875dd2fabb1c855ce7ba192b3ad2"
-  OUTPUT_IPA: "Facebook_536.0.0_CleanFeed_Stage0.ipa"
+  OUTPUT_IPA: "Facebook_536.0.0_CleanFeed_Stage1_MainTab.ipa"
 
 jobs:
   build:
-    name: Build and verify launch control
+    name: Build and verify main-tab filter
     runs-on: macos-latest
     permissions:
       contents: write
@@ -46,34 +47,44 @@ jobs:
           test "$(plutil -extract CFBundleShortVersionString raw "$app_path/Info.plist")" = "$FACEBOOK_VERSION"
           test "$(plutil -extract CFBundleVersion raw "$app_path/Info.plist")" = "$FACEBOOK_BUILD"
           test "$(plutil -extract CFBundleIdentifier raw "$app_path/Info.plist")" = "com.facebook.Facebook"
+          echo "$FACEBOOK_SHARED_SHA256  $app_path/Frameworks/FBSharedFramework.framework/FBSharedFramework" \
+            | shasum -a 256 --check
 
-      - name: Compile inert Stage 0 dylib
+      - name: Compile Stage 1 dylib
         shell: bash
         run: |
           set -euo pipefail
           xcrun --sdk iphoneos clang \
             -arch arm64 -miphoneos-version-min=15.1 -Os \
-            -fvisibility=hidden -Wall -Wextra -Werror \
-            -dynamiclib -install_name '@rpath/CleanFeedStage0.dylib' \
-            main/CleanFeed/Stage0.c \
-            -o "${{ github.workspace }}/CleanFeedStage0.dylib"
+            -fobjc-arc -fvisibility=hidden -Wall -Wextra -Werror \
+            -dynamiclib -install_name '@rpath/CleanFeed.dylib' \
+            main/CleanFeed/MainTab.m -framework Foundation \
+            -o "${{ github.workspace }}/CleanFeed.dylib"
 
-          dylib="${{ github.workspace }}/CleanFeedStage0.dylib"
+          dylib="${{ github.workspace }}/CleanFeed.dylib"
           test "$(lipo -archs "$dylib")" = "arm64"
-          otool -D "$dylib" | grep -Fx '@rpath/CleanFeedStage0.dylib' >/dev/null
-          test "$(otool -L "$dylib" | sed '1d' | wc -l | tr -d ' ')" = "2"
+          otool -D "$dylib" | grep -Fx '@rpath/CleanFeed.dylib' >/dev/null
+          test "$(otool -L "$dylib" | sed '1d' | wc -l | tr -d ' ')" = "5"
+          otool -L "$dylib" | grep -F '/System/Library/Frameworks/Foundation.framework/Foundation' >/dev/null
+          otool -L "$dylib" | grep -F '/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation' >/dev/null
+          otool -L "$dylib" | grep -F '/usr/lib/libobjc.A.dylib' >/dev/null
           otool -L "$dylib" | grep -F '/usr/lib/libSystem.B.dylib' >/dev/null
-          if otool -L "$dylib" | grep -E 'Foundation|UIKit|libobjc|CydiaSubstrate|libswift'; then
-            echo "Stage 0 must depend on libSystem only" >&2
+          if otool -L "$dylib" | grep -E 'UIKit|CydiaSubstrate|libswift'; then
+            echo "Stage 1 contains a forbidden runtime dependency" >&2
             exit 1
           fi
           test "$(xcrun dyld_info -inits "$dylib" | grep -c '0x')" = "1"
-          if nm -u "$dylib" | grep -E 'objc|dispatch|dlopen|dlsym|NSUserDefaults|MSHook'; then
-            echo "Stage 0 contains a forbidden runtime dependency" >&2
+          if nm -u "$dylib" | grep -E 'dispatch|dlopen|dlsym|NSUserDefaults|UIApplication|MSHook'; then
+            echo "Stage 1 contains a forbidden runtime symbol" >&2
             exit 1
           fi
-          xcrun llvm-objdump --arch=arm64 --disassemble-symbols=_CleanFeedStage0Initialize "$dylib" \
-            | grep -E '^[[:space:]]+[0-9a-f]+:[[:space:]]+d65f03c0[[:space:]]+ret$' >/dev/null
+          nm -u "$dylib" | grep -Fx '_method_setImplementation' >/dev/null
+          strings -a "$dylib" | grep -Fx 'FBTabBarViewController' >/dev/null
+          strings -a "$dylib" | grep -Fx 'FBBookmarkMenuItem' >/dev/null
+          strings -a "$dylib" | grep -Fx 'setMenuItems:' >/dev/null
+          strings -a "$dylib" | grep -Fx 'bookmarkID' >/dev/null
+          strings -a "$dylib" | grep -Fx '2392950137' >/dev/null
+          test "$(grep -c 'method_setImplementation' main/CleanFeed/MainTab.m)" = "1"
 
       - name: Install pinned packager
         shell: bash
@@ -91,14 +102,14 @@ jobs:
           test "$("$PIPX_BIN_DIR/cyan" --version)" = "cyan v1.4.4"
           echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
 
-      - name: Inject Stage 0 only
+      - name: Inject Stage 1 only
         shell: bash
         run: |
           set -euo pipefail
           cyan \
             -i "${{ github.workspace }}/facebook.ipa" \
             -o "${{ github.workspace }}/${OUTPUT_IPA}" \
-            -f "${{ github.workspace }}/CleanFeedStage0.dylib" \
+            -f "${{ github.workspace }}/CleanFeed.dylib" \
             -n "Facebook" -b "com.facebook.Facebook" \
             -u -w -e -s --overwrite
 
@@ -121,25 +132,29 @@ jobs:
           test "$(plutil -extract CFBundleVersion raw "$app_path/Info.plist")" = "$FACEBOOK_BUILD"
           test "$(plutil -extract CFBundleIdentifier raw "$app_path/Info.plist")" = "com.facebook.Facebook"
 
-          test -f "$app_path/Frameworks/CleanFeedStage0.dylib"
+          test -f "$app_path/Frameworks/CleanFeed.dylib"
+          test ! -e "$app_path/Frameworks/CleanFeedStage0.dylib"
           test ! -e "$app_path/Frameworks/Glow.dylib"
           test ! -e "$app_path/Glow.bundle"
           test ! -e "$app_path/Frameworks/ReelsBlocker.dylib"
           test ! -e "$app_path/Frameworks/FollowingOnly.dylib"
           test ! -e "$app_path/Frameworks/CydiaSubstrate.framework"
-          test "$(otool -L "$app_path/$executable" | grep -Fc '@rpath/CleanFeedStage0.dylib')" = "1"
-          otool -L "$app_path/$executable" | grep -F '@rpath/CleanFeedStage0.dylib' | grep -F 'weak' >/dev/null
+          test "$(otool -L "$app_path/$executable" | grep -Fc '@rpath/CleanFeed.dylib')" = "1"
+          otool -L "$app_path/$executable" | grep -F '@rpath/CleanFeed.dylib' | grep -F 'weak' >/dev/null
 
-          built_dylib="${{ github.workspace }}/CleanFeedStage0.dylib"
-          embedded_dylib="$app_path/Frameworks/CleanFeedStage0.dylib"
+          built_dylib="${{ github.workspace }}/CleanFeed.dylib"
+          embedded_dylib="$app_path/Frameworks/CleanFeed.dylib"
           test "$(dwarfdump --uuid "$built_dylib" | awk '{print $2}')" = \
                "$(dwarfdump --uuid "$embedded_dylib" | awk '{print $2}')"
           built_dylib_text_sha="$(otool -s __TEXT __text "$built_dylib" | sed '1,2d' | shasum -a 256 | awk '{print $1}')"
           embedded_dylib_text_sha="$(otool -s __TEXT __text "$embedded_dylib" | sed '1,2d' | shasum -a 256 | awk '{print $1}')"
           test "$built_dylib_text_sha" = "$embedded_dylib_text_sha"
-          test "$(otool -L "$embedded_dylib" | sed '1d' | wc -l | tr -d ' ')" = "2"
+          test "$(otool -L "$embedded_dylib" | sed '1d' | wc -l | tr -d ' ')" = "5"
+          otool -L "$embedded_dylib" | grep -F '/System/Library/Frameworks/Foundation.framework/Foundation' >/dev/null
+          otool -L "$embedded_dylib" | grep -F '/usr/lib/libobjc.A.dylib' >/dev/null
           otool -L "$embedded_dylib" | grep -F '/usr/lib/libSystem.B.dylib' >/dev/null
           test "$(xcrun dyld_info -inits "$embedded_dylib" | grep -c '0x')" = "1"
+          strings -a "$embedded_dylib" | grep -Fx '2392950137' >/dev/null
 
           test "$(dwarfdump --uuid "$source_app/$source_executable" | awk '{print $2}')" = \
                "$(dwarfdump --uuid "$app_path/$executable" | awk '{print $2}')"
@@ -148,18 +163,20 @@ jobs:
           test "$source_text_sha" = "$output_text_sha"
 
           ldid -h "$app_path/$executable" 2>&1 | grep -F 'CDHash=' >/dev/null
-          ldid -h "$app_path/Frameworks/CleanFeedStage0.dylib" 2>&1 | grep -F 'CDHash=' >/dev/null
+          ldid -h "$app_path/Frameworks/CleanFeed.dylib" 2>&1 | grep -F 'CDHash=' >/dev/null
           shasum -a 256 "$ipa" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Create draft release
         uses: softprops/action-gh-release@5be0e66d93ac7ed76da52eca8bb058f665c3a5fe # v2.4.2
         with:
-          tag_name: facebook-536-cleanfeed-stage0-${{ github.run_id }}-${{ github.run_attempt }}
-          name: Facebook 536.0.0 — CleanFeed Stage 0
+          tag_name: facebook-536-cleanfeed-stage1-main-tab-${{ github.run_id }}-${{ github.run_attempt }}
+          name: Facebook 536.0.0 — CleanFeed Stage 1
           body: |
-            Launch-control build for Facebook 536.0.0 (810658357).
+            Main-tab filtering build for Facebook 536.0.0 (810658357).
 
-            This IPA intentionally does not remove Reels yet. It contains one inert pure-C dylib with an empty initializer and no Glow, Substrate, Objective-C, preferences, or Facebook hooks. Its only purpose is to verify that the single-dylib architecture launches reliably before behavior is added one layer at a time.
+            This stage contains one exact, ABI-guarded Objective-C runtime hook. Before Facebook builds its tab bar, it removes the menu item whose bookmark ID is 2392950137. It does not mutate an existing tab bar, selected indexes, the feed, profile tabs, or routes. Glow and Substrate are absent.
+
+            Scope warning: in Facebook 536 this bookmark identifies the combined Video Home surface, so Stage 1 can remove ordinary Watch/Video access from the main tab bar together with Reels. Direct links and Reels elsewhere are not blocked yet.
 
             Pseudo-signed for TrollStore/AppSync; it is not an App Store-signed IPA.
           files: ${{ env.OUTPUT_IPA }}
