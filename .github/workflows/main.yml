@@ -146,6 +146,29 @@ jobs:
             -n "Facebook" -b "com.facebook.Facebook" \
             -u -w -e -s --overwrite
 
+      - name: Remove cyan bookkeeping resource from both artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          normalize_ipa() {
+            ipa="$1"
+            label="$2"
+            unpacked="$RUNNER_TEMP/f0-normalize-$label"
+            normalized="${ipa%.ipa}.normalized.ipa"
+            mkdir -p "$unpacked"
+            unzip -q "$ipa" -d "$unpacked"
+            app_path="$(find "$unpacked/Payload" -maxdepth 1 -type d -name '*.app' -print -quit)"
+            test -f "$app_path/cyan.entitlements"
+            unlink "$app_path/cyan.entitlements"
+            (cd "$unpacked" && zip -qry "$normalized" Payload)
+            unzip -tq "$normalized" >/dev/null
+            mv "$normalized" "$ipa"
+          }
+
+          normalize_ipa "${{ github.workspace }}/${CONTROL_IPA}" control
+          normalize_ipa "${{ github.workspace }}/${CANDIDATE_IPA}" candidate
+
       - name: Verify A/B artifacts
         shell: bash
         run: |
@@ -174,6 +197,7 @@ jobs:
             test -f "$app/Frameworks/Glow.dylib"
             test -d "$app/Glow.bundle"
             test -f "$app/Frameworks/CydiaSubstrate.framework/CydiaSubstrate"
+            test ! -e "$app/cyan.entitlements"
             test "$(find "$app" -maxdepth 1 -type f -name '*.dylib' -print)" = ""
             test "$(find "$app/Frameworks" -maxdepth 1 -type f -name '*.dylib' -print)" = \
                  "$app/Frameworks/Glow.dylib"
