@@ -1,112 +1,171 @@
-name: Create Glow for Facebook app
+name: Build Facebook CleanFeed Stage 0
 
 on:
   workflow_dispatch:
-    inputs:
-
-      ipa_url:
-        description: "URL to the decrypted IPA file"
-        default: ""
-        required: true
-        type: string
-
-      display_name:
-        description: "App Name (Optional)"
-        default: "Facebook"
-        required: true
-        type: string
-
-      bundle_id:
-        description: "BundleID (Optional)"
-        default: "com.facebook.Facebook"
-        required: true
-        type: string
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  FACEBOOK_VERSION: "536.0.0"
+  FACEBOOK_BUILD: "810658357"
+  FACEBOOK_IPA_URL: "https://archive.org/download/284882215-536.0.0-decrypted/284882215-536.0.0-decrypted.ipa"
+  FACEBOOK_IPA_SHA256: "45ec2628890bc76d1e352e99e055714194cc1487004a0b5a6acb20af2980ac08"
+  CYAN_COMMIT: "740d3716dcd98c20c000f12cdb88f1f0b2a533a4"
+  CYAN_SHA256: "ac2c49312b27c5717f2c5294eb875ba9f280875dd2fabb1c855ce7ba192b3ad2"
+  OUTPUT_IPA: "Facebook_536.0.0_CleanFeed_Stage0.ipa"
+
 jobs:
   build:
-    name: 
+    name: Build and verify launch control
     runs-on: macos-latest
     permissions:
       contents: write
 
     steps:
-      - name: Checkout Main
-        uses: actions/checkout@v4.1.1
+      - name: Checkout branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           path: main
-          submodules: recursive
 
-      - name: Hide sensitive inputs
-        uses: levibostian/action-hide-sensitive-inputs@v1
-        with:
-          exclude_inputs: display_name,bundle_id
-
-      - name: Download and validate IPA
+      - name: Download exact Facebook IPA
+        shell: bash
         run: |
-          wget "${{ inputs.ipa_url }}" --no-verbose -O ${{ github.workspace }}/facebook.ipa
+          set -euo pipefail
+          curl --fail --location --retry 3 --proto '=https' --proto-redir '=https' \
+            "$FACEBOOK_IPA_URL" --output "${{ github.workspace }}/facebook.ipa"
+          echo "$FACEBOOK_IPA_SHA256  ${{ github.workspace }}/facebook.ipa" | shasum -a 256 --check
+          unzip -tq "${{ github.workspace }}/facebook.ipa" >/dev/null
 
-          file_type=$(file --mime-type -b ${{ github.workspace }}/facebook.ipa)
+          source_dir="$RUNNER_TEMP/cleanfeed-source-app"
+          mkdir -p "$source_dir"
+          unzip -q "${{ github.workspace }}/facebook.ipa" -d "$source_dir"
+          app_path="$(find "$source_dir/Payload" -maxdepth 1 -type d -name '*.app' -print -quit)"
+          test -n "$app_path"
+          test "$(plutil -extract CFBundleShortVersionString raw "$app_path/Info.plist")" = "$FACEBOOK_VERSION"
+          test "$(plutil -extract CFBundleVersion raw "$app_path/Info.plist")" = "$FACEBOOK_BUILD"
+          test "$(plutil -extract CFBundleIdentifier raw "$app_path/Info.plist")" = "com.facebook.Facebook"
 
-          if [[ "$file_type" != "application/x-ios-app" && "$file_type" != "application/zip" ]]; then
-            echo "::error::Validation failed: The downloaded file is not a valid IPA. Detected type: $file_type."
+      - name: Compile inert Stage 0 dylib
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun --sdk iphoneos clang \
+            -arch arm64 -miphoneos-version-min=15.1 -Os \
+            -fvisibility=hidden -Wall -Wextra -Werror \
+            -dynamiclib -install_name '@rpath/CleanFeedStage0.dylib' \
+            main/CleanFeed/Stage0.c \
+            -o "${{ github.workspace }}/CleanFeedStage0.dylib"
+
+          dylib="${{ github.workspace }}/CleanFeedStage0.dylib"
+          test "$(lipo -archs "$dylib")" = "arm64"
+          otool -D "$dylib" | grep -Fx '@rpath/CleanFeedStage0.dylib' >/dev/null
+          test "$(otool -L "$dylib" | sed '1d' | wc -l | tr -d ' ')" = "2"
+          otool -L "$dylib" | grep -F '/usr/lib/libSystem.B.dylib' >/dev/null
+          if otool -L "$dylib" | grep -E 'Foundation|UIKit|libobjc|CydiaSubstrate|libswift'; then
+            echo "Stage 0 must depend on libSystem only" >&2
             exit 1
           fi
-
-      - name: Install Dependencies
-        run: brew install make ldid
-
-      - name: Set PATH environment variable
-        run: echo "$(brew --prefix make)/libexec/gnubin" >> $GITHUB_PATH
-
-      - name: Install cyan
-        run: pipx install --force https://github.com/asdfzxcvbn/pyzule-rw/archive/main.zip
-
-      - name: Download Glow for Facebook
-        id: download_glow
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          api_url="https://api.github.com/repos/dayanch96/Glow/releases/latest"
-
-          # Workaround
-          curl -s -H "Authorization: Bearer $GITHUB_TOKEN" "$api_url" > /dev/null
-
-          response=$(curl -s -H "Authorization: Bearer $GITHUB_TOKEN" "$api_url")
-          tag_name=$(echo "$response" | jq -r '.tag_name')
-          deb_url=$(echo "$response" | jq -r '.assets[0].browser_download_url')
-
-          if [[ "$deb_url" == "null" || -z "$deb_url" ]]; then
-            echo "::error::Failed to get tweak URL from Github API"
+          test "$(xcrun dyld_info -inits "$dylib" | grep -c '0x')" = "1"
+          if nm -u "$dylib" | grep -E 'objc|dispatch|dlopen|dlsym|NSUserDefaults|MSHook'; then
+            echo "Stage 0 contains a forbidden runtime dependency" >&2
             exit 1
           fi
+          xcrun llvm-objdump --arch=arm64 --disassemble-symbols=_CleanFeedStage0Initialize "$dylib" \
+            | grep -E '^[[:space:]]+[0-9a-f]+:[[:space:]]+d65f03c0[[:space:]]+ret$' >/dev/null
 
-          echo "GLOW_TAG=$tag_name" >> $GITHUB_ENV
-          echo "Downloading: $deb_url"
-          wget "$deb_url" --no-verbose -O ${{ github.workspace }}/glow_fb.deb
-
-      - name: Inject tweaks into IPA
-        run: cyan -i facebook.ipa -o Glow_FB_${{ env.GLOW_TAG }}.ipa -uwef glow_fb.deb -n "${{ inputs.display_name }}" -b ${{ inputs.bundle_id }} -s
-
-      - name: Strip embedded Swift dylibs
+      - name: Install pinned packager
+        shell: bash
         run: |
-          unzip -q Glow_FB_${{ env.GLOW_TAG }}.ipa -d tmp_payload
-          find tmp_payload/Payload/*.app/ -name "libswift*.dylib" -print -delete
-          cd tmp_payload
-          zip -qr ../Glow_FB_${{ env.GLOW_TAG }}_clean.ipa Payload
-          cd ..
-          mv Glow_FB_${{ env.GLOW_TAG }}_clean.ipa Glow_FB_${{ env.GLOW_TAG }}.ipa
+          set -euo pipefail
+          brew install ldid
+          export PIPX_HOME="$RUNNER_TEMP/cleanfeed-pipx-home"
+          export PIPX_BIN_DIR="$RUNNER_TEMP/cleanfeed-pipx-bin"
+          mkdir -p "$PIPX_HOME" "$PIPX_BIN_DIR"
+          curl --fail --location --retry 3 \
+            "https://github.com/asdfzxcvbn/pyzule-rw/archive/${CYAN_COMMIT}.zip" \
+            --output "${{ github.workspace }}/cyan.zip"
+          echo "$CYAN_SHA256  ${{ github.workspace }}/cyan.zip" | shasum -a 256 --check
+          pipx install --force "${{ github.workspace }}/cyan.zip"
+          test "$("$PIPX_BIN_DIR/cyan" --version)" = "cyan v1.4.4"
+          echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
 
-      - uses: softprops/action-gh-release@v2.0.1
+      - name: Inject Stage 0 only
+        shell: bash
+        run: |
+          set -euo pipefail
+          cyan \
+            -i "${{ github.workspace }}/facebook.ipa" \
+            -o "${{ github.workspace }}/${OUTPUT_IPA}" \
+            -f "${{ github.workspace }}/CleanFeedStage0.dylib" \
+            -n "Facebook" -b "com.facebook.Facebook" \
+            -u -w -e -s --overwrite
+
+      - name: Verify injected IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          ipa="${{ github.workspace }}/${OUTPUT_IPA}"
+          output_dir="$RUNNER_TEMP/cleanfeed-output-app"
+          source_dir="$RUNNER_TEMP/cleanfeed-source-app"
+          mkdir -p "$output_dir"
+          unzip -tq "$ipa" >/dev/null
+          unzip -q "$ipa" -d "$output_dir"
+
+          app_path="$(find "$output_dir/Payload" -maxdepth 1 -type d -name '*.app' -print -quit)"
+          source_app="$(find "$source_dir/Payload" -maxdepth 1 -type d -name '*.app' -print -quit)"
+          executable="$(plutil -extract CFBundleExecutable raw "$app_path/Info.plist")"
+          source_executable="$(plutil -extract CFBundleExecutable raw "$source_app/Info.plist")"
+          test "$(plutil -extract CFBundleShortVersionString raw "$app_path/Info.plist")" = "$FACEBOOK_VERSION"
+          test "$(plutil -extract CFBundleVersion raw "$app_path/Info.plist")" = "$FACEBOOK_BUILD"
+          test "$(plutil -extract CFBundleIdentifier raw "$app_path/Info.plist")" = "com.facebook.Facebook"
+
+          test -f "$app_path/Frameworks/CleanFeedStage0.dylib"
+          test ! -e "$app_path/Frameworks/Glow.dylib"
+          test ! -e "$app_path/Glow.bundle"
+          test ! -e "$app_path/Frameworks/ReelsBlocker.dylib"
+          test ! -e "$app_path/Frameworks/FollowingOnly.dylib"
+          test ! -e "$app_path/Frameworks/CydiaSubstrate.framework"
+          test "$(otool -L "$app_path/$executable" | grep -Fc '@rpath/CleanFeedStage0.dylib')" = "1"
+          otool -L "$app_path/$executable" | grep -F '@rpath/CleanFeedStage0.dylib' | grep -F 'weak' >/dev/null
+
+          built_dylib="${{ github.workspace }}/CleanFeedStage0.dylib"
+          embedded_dylib="$app_path/Frameworks/CleanFeedStage0.dylib"
+          test "$(dwarfdump --uuid "$built_dylib" | awk '{print $2}')" = \
+               "$(dwarfdump --uuid "$embedded_dylib" | awk '{print $2}')"
+          built_dylib_text_sha="$(otool -s __TEXT __text "$built_dylib" | sed '1,2d' | shasum -a 256 | awk '{print $1}')"
+          embedded_dylib_text_sha="$(otool -s __TEXT __text "$embedded_dylib" | sed '1,2d' | shasum -a 256 | awk '{print $1}')"
+          test "$built_dylib_text_sha" = "$embedded_dylib_text_sha"
+          test "$(otool -L "$embedded_dylib" | sed '1d' | wc -l | tr -d ' ')" = "2"
+          otool -L "$embedded_dylib" | grep -F '/usr/lib/libSystem.B.dylib' >/dev/null
+          test "$(xcrun dyld_info -inits "$embedded_dylib" | grep -c '0x')" = "1"
+
+          test "$(dwarfdump --uuid "$source_app/$source_executable" | awk '{print $2}')" = \
+               "$(dwarfdump --uuid "$app_path/$executable" | awk '{print $2}')"
+          source_text_sha="$(otool -s __TEXT __text "$source_app/$source_executable" | sed '1,2d' | shasum -a 256 | awk '{print $1}')"
+          output_text_sha="$(otool -s __TEXT __text "$app_path/$executable" | sed '1,2d' | shasum -a 256 | awk '{print $1}')"
+          test "$source_text_sha" = "$output_text_sha"
+
+          ldid -h "$app_path/$executable" 2>&1 | grep -F 'CDHash=' >/dev/null
+          ldid -h "$app_path/Frameworks/CleanFeedStage0.dylib" 2>&1 | grep -F 'CDHash=' >/dev/null
+          shasum -a 256 "$ipa" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Create draft release
+        uses: softprops/action-gh-release@5be0e66d93ac7ed76da52eca8bb058f665c3a5fe # v2.4.2
         with:
-          tag_name: glow-fb-${{ env.GLOW_TAG }}
-          name: Glow_FB ${{ env.GLOW_TAG }}
-          files: Glow_FB_${{ env.GLOW_TAG }}.ipa
+          tag_name: facebook-536-cleanfeed-stage0-${{ github.run_id }}-${{ github.run_attempt }}
+          name: Facebook 536.0.0 — CleanFeed Stage 0
+          body: |
+            Launch-control build for Facebook 536.0.0 (810658357).
+
+            This IPA intentionally does not remove Reels yet. It contains one inert pure-C dylib with an empty initializer and no Glow, Substrate, Objective-C, preferences, or Facebook hooks. Its only purpose is to verify that the single-dylib architecture launches reliably before behavior is added one layer at a time.
+
+            Pseudo-signed for TrollStore/AppSync; it is not an App Store-signed IPA.
+          files: ${{ env.OUTPUT_IPA }}
           draft: true
 
-      - name: Output Release URL
+      - name: Output release URL
+        shell: bash
         run: |
-          echo "::notice::Release available at: https://github.com/${{ github.repository }}/releases"
+          echo "::notice::Draft release: https://github.com/${{ github.repository }}/releases"
