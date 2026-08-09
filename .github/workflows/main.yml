@@ -1,4 +1,4 @@
-name: Build Facebook Following Only (Ponytail)
+name: Build Facebook Glow Only (Stable)
 
 on:
   workflow_dispatch:
@@ -26,7 +26,7 @@ env:
   CYAN_SHA256: "ac2c49312b27c5717f2c5294eb875ba9f280875dd2fabb1c855ce7ba192b3ad2"
   GLOW_TAG: "v1.3.1"
   GLOW_SHA256: "5ef3af7d5291b13cf012ecb0bffa9b7723d437a6590466b5da2ea67feb0f39b4"
-  OUTPUT_IPA: "Facebook_536.0.0_FollowingOnly_Ponytail_Glow_v1.3.1.ipa"
+  OUTPUT_IPA: "Facebook_536.0.0_GlowOnly_Stable_v1.3.1.ipa"
 
 jobs:
   build:
@@ -66,33 +66,6 @@ jobs:
           test "$(plutil -extract CFBundleVersion raw "$app_path/Info.plist")" = "$FACEBOOK_BUILD"
           test "$(plutil -extract CFBundleIdentifier raw "$app_path/Info.plist")" = "com.facebook.Facebook"
 
-      - name: Test and compile the one-hook companion
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "${{ github.workspace }}/build"
-          xcrun --sdk macosx clang \
-            -fobjc-arc -Wall -Wextra -Werror -DFBFO_TEST \
-            -framework Foundation \
-            main/FollowingOnly/FollowingOnly.m \
-            -o "${{ github.workspace }}/build/following-only-test"
-          "${{ github.workspace }}/build/following-only-test"
-
-          xcrun --sdk iphoneos clang \
-            -arch arm64 -miphoneos-version-min=15.1 \
-            -fobjc-arc -fblocks -fvisibility=hidden -Wall -Wextra -Werror \
-            -dynamiclib -install_name '@rpath/FollowingOnly.dylib' \
-            -F main/FollowingOnly/Stubs -framework CydiaSubstrate \
-            -framework Foundation \
-            main/FollowingOnly/FollowingOnly.m \
-            -o "${{ github.workspace }}/FollowingOnly.dylib"
-          test "$(lipo -archs "${{ github.workspace }}/FollowingOnly.dylib")" = "arm64"
-          otool -D "${{ github.workspace }}/FollowingOnly.dylib" | grep -F '@rpath/FollowingOnly.dylib' >/dev/null
-          strings "${{ github.workspace }}/FollowingOnly.dylib" | grep -F 'FBNewsFeedMainFeedName' >/dev/null
-          strings "${{ github.workspace }}/FollowingOnly.dylib" | grep -F 'NewsFeedMostRecent' >/dev/null
-          otool -L "${{ github.workspace }}/FollowingOnly.dylib" \
-            | grep -F '@rpath/CydiaSubstrate.framework/CydiaSubstrate' >/dev/null
-
       - name: Install pinned packager
         shell: bash
         run: |
@@ -118,7 +91,7 @@ jobs:
             --output "${{ github.workspace }}/glow.deb"
           echo "$GLOW_SHA256  ${{ github.workspace }}/glow.deb" | shasum -a 256 --check
 
-      - name: Inject Glow and FollowingOnly
+      - name: Inject Glow only
         shell: bash
         env:
           DISPLAY_NAME: ${{ inputs.display_name }}
@@ -127,7 +100,7 @@ jobs:
           cyan \
             -i "${{ github.workspace }}/facebook.ipa" \
             -o "${{ github.workspace }}/${OUTPUT_IPA}" \
-            -f "${{ github.workspace }}/glow.deb" "${{ github.workspace }}/FollowingOnly.dylib" \
+            -f "${{ github.workspace }}/glow.deb" \
             -n "$DISPLAY_NAME" -b "com.facebook.Facebook" \
             -u -w -e -s --overwrite
 
@@ -146,30 +119,29 @@ jobs:
           test "$(plutil -extract CFBundleVersion raw "$app_path/Info.plist")" = "$FACEBOOK_BUILD"
           test "$(plutil -extract CFBundleIdentifier raw "$app_path/Info.plist")" = "com.facebook.Facebook"
           test -f "$app_path/Frameworks/Glow.dylib"
-          test -f "$app_path/Frameworks/FollowingOnly.dylib"
+          test ! -e "$app_path/Frameworks/FollowingOnly.dylib"
           test -f "$app_path/Frameworks/CydiaSubstrate.framework/CydiaSubstrate"
           test -d "$app_path/Glow.bundle"
-          test "$(lipo -archs "$app_path/Frameworks/FollowingOnly.dylib")" = "arm64"
           otool -L "$app_path/$executable" | grep -F '@rpath/Glow.dylib' | grep -F 'weak' >/dev/null
-          otool -L "$app_path/$executable" | grep -F '@rpath/FollowingOnly.dylib' | grep -F 'weak' >/dev/null
-          otool -L "$app_path/Frameworks/FollowingOnly.dylib" \
-            | grep -F '@rpath/CydiaSubstrate.framework/CydiaSubstrate' >/dev/null
+          if otool -L "$app_path/$executable" | grep -F '@rpath/FollowingOnly.dylib'; then
+            echo "unexpected FollowingOnly load command" >&2
+            exit 1
+          fi
           ldid -h "$app_path/$executable" 2>&1 | grep -F 'CDHash=' >/dev/null
           ldid -h "$app_path/Frameworks/Glow.dylib" 2>&1 | grep -F 'CDHash=' >/dev/null
-          ldid -h "$app_path/Frameworks/FollowingOnly.dylib" 2>&1 | grep -F 'CDHash=' >/dev/null
           shasum -a 256 "$ipa" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Create draft release
         uses: softprops/action-gh-release@5be0e66d93ac7ed76da52eca8bb058f665c3a5fe # v2.4.2
         with:
-          tag_name: facebook-536-following-only-ponytail-${{ github.run_id }}-${{ github.run_attempt }}
-          name: Facebook 536.0.0 — Following Only (Ponytail)
+          tag_name: facebook-536-glow-only-stable-${{ github.run_id }}-${{ github.run_attempt }}
+          name: Facebook 536.0.0 — Glow Only (Stable)
           body: |
-            Minimal crash-resistant build for Facebook 536.0.0 (810658357).
+            Stable control build for Facebook 536.0.0 (810658357).
 
-            It uses one version-guarded main-feed hook and Glow v1.3.1. Glow preferences for recommendations, Reels carousel, PYMK, story PYMK, and ads are enabled automatically.
+            It injects the unmodified Glow v1.3.1 release only. There is no FollowingOnly companion, custom constructor, or additional Facebook hook.
 
-            Long-press the Reels shortcut once and choose Hide to remove the shortcut using Facebook's native setting. The IPA is pseudo-signed for TrollStore/AppSync, not for normal App Store installation.
+            Enable Remove recommendations, Remove Reels carousel, Remove PYMK, Remove Story PYMK, and Remove ads in Glow. Open Facebook's Feeds tab for subscriptions, then long-press the Reels shortcut and choose Hide. The IPA is pseudo-signed for TrollStore/AppSync, not for normal App Store installation.
           files: ${{ env.OUTPUT_IPA }}
           draft: true
 

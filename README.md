@@ -1,17 +1,17 @@
 # Glow for Facebook
 A simple, clean, and powerful tweak for Facebook
 
-## Facebook 536 Following Only — Ponytail build
+## Facebook 536 — stable Glow-only build
 
-This branch is rebuilt from `main` and intentionally has one private hook: Facebook's main-feed name is changed to its native chronological `NewsFeedMostRecent` feed. Glow v1.3.1 handles recommendations, the Home Reels carousel, PYMK, story PYMK, and ads; those preferences are enabled automatically.
+This branch is rebuilt from `main` and injects the unmodified Glow v1.3.1 release only. It has no companion dylib, custom constructor, or additional Facebook hook.
 
-The previous experimental version had roughly 30 hooks into Facebook's private feed, tab, route, and Reels internals. They are not present here. The companion source is a single file: [`FollowingOnly/FollowingOnly.m`](FollowingOnly/FollowingOnly.m).
+The previous experimental companion caused a launch crash and was removed completely. Target: **Facebook 536.0.0 (810658357), arm64, iOS 15.1+**. The workflow accepts only the exact analyzed decrypted IPA and creates a pseudo-signed build for TrollStore/AppSync.
 
-Target: **Facebook 536.0.0 (810658357), arm64, iOS 15.1+**. The workflow accepts only the exact analyzed decrypted IPA and creates a pseudo-signed build for TrollStore/AppSync.
+In Glow settings, enable **Remove recommendations**, **Remove Reels carousel**, **Remove PYMK**, **Remove Story PYMK**, and **Remove ads**. Use Facebook's native **Feeds** tab for content from subscriptions. Long-press the Reels shortcut and choose **Hide**.
 
-After the first launch, long-press the Reels shortcut and choose **Hide**. This uses Facebook's own persistent shortcut setting instead of another fragile tab hook. Deep links or Reels opened from followed profiles are not globally intercepted; doing that safely would require restoring the crash-prone hook surface this branch removes.
+This stable build does not force Home into Feeds and does not block every Reels deep link or profile tab. Those behaviors require private Facebook hooks and were the source of the crash.
 
-Run **Actions → Build Facebook Following Only (Ponytail) → Run workflow**. The exact Facebook IPA URL is already filled in; the result appears in a draft release as `Facebook_536.0.0_FollowingOnly_Ponytail_Glow_v1.3.1.ipa`.
+Run **Actions → Build Facebook Glow Only (Stable) → Run workflow**. The exact Facebook IPA URL is already filled in; the result appears in a draft release as `Facebook_536.0.0_GlowOnly_Stable_v1.3.1.ipa`.
 
 ## Screenshots
 <table>
@@ -57,7 +57,7 @@ Review by [@qbap](https://github.com/qbap) on ONE Jailbreak: https://onejailbrea
 
 <ol>
   <li>Click on <strong>Sync fork</strong>, and if your branch is out-of-date, click on <strong>Update branch</strong>.</li>
-  <li>Navigate to the <strong>Actions tab</strong> in your forked repository and select <strong>Build Facebook Following Only (Ponytail)</strong>.</li>
+  <li>Navigate to the <strong>Actions tab</strong> in your forked repository and select <strong>Build Facebook Glow Only (Stable)</strong>.</li>
   <li>Click the <strong>Run workflow</strong> button located on the right side.</li>
   <li>Use the prefilled direct URL to the analyzed decrypted Facebook 536.0.0 IPA.</li>
   <li><strong>NOTE:</strong> Make sure to provide a direct download link to the file, not a link to a webpage. Otherwise, the process will fail.</li>
