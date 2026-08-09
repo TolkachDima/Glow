@@ -1,4 +1,4 @@
-name: Build Facebook CleanFeed Stage 1
+name: Build Facebook CleanFeed Stage 1 Login Fix
 
 on:
   workflow_dispatch:
@@ -13,13 +13,15 @@ env:
   FACEBOOK_IPA_URL: "https://archive.org/download/284882215-536.0.0-decrypted/284882215-536.0.0-decrypted.ipa"
   FACEBOOK_IPA_SHA256: "45ec2628890bc76d1e352e99e055714194cc1487004a0b5a6acb20af2980ac08"
   FACEBOOK_SHARED_SHA256: "825460c99d5b71dafd5a57ca7e82f405ce33088e908d55b36c4427c502374e4b"
+  FACEBOOK_SHARED_PATCHED_SHA256: "6740a044bc217c49d4a4ee338e606883a23751cdcaf30a6e842dd9ae1ff2f702"
+  FACEBOOK_RARE_SHA256: "5e708a200e91eb936d18fe11423df7e12373bf2d98cc10f2ab5449b8fe93f98a"
   CYAN_COMMIT: "740d3716dcd98c20c000f12cdb88f1f0b2a533a4"
   CYAN_SHA256: "ac2c49312b27c5717f2c5294eb875ba9f280875dd2fabb1c855ce7ba192b3ad2"
-  OUTPUT_IPA: "Facebook_536.0.0_CleanFeed_Stage1_MainTab.ipa"
+  OUTPUT_IPA: "Facebook_536.0.0_CleanFeed_Stage1_MainTab_LoginFix.ipa"
 
 jobs:
   build:
-    name: Build and verify main-tab filter
+    name: Build and verify main-tab filter with login fix
     runs-on: macos-latest
     permissions:
       contents: write
@@ -49,6 +51,27 @@ jobs:
           test "$(plutil -extract CFBundleIdentifier raw "$app_path/Info.plist")" = "com.facebook.Facebook"
           echo "$FACEBOOK_SHARED_SHA256  $app_path/Frameworks/FBSharedFramework.framework/FBSharedFramework" \
             | shasum -a 256 --check
+          echo "$FACEBOOK_RARE_SHA256  $app_path/Frameworks/FBRarelyUsedFramework.framework/FBRarelyUsedFramework" \
+            | shasum -a 256 --check
+
+      - name: Select Facebook app-local login key path
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_dir="$RUNNER_TEMP/cleanfeed-source-app"
+          app_path="$(find "$source_dir/Payload" -maxdepth 1 -type d -name '*.app' -print -quit)"
+          shared_framework="$app_path/Frameworks/FBSharedFramework.framework/FBSharedFramework"
+          rare_framework="$app_path/Frameworks/FBRarelyUsedFramework.framework/FBRarelyUsedFramework"
+
+          python3 main/scripts/patch_facebook_login.py "$shared_framework"
+          echo "$FACEBOOK_SHARED_PATCHED_SHA256  $shared_framework" | shasum -a 256 --check
+          test "$(xxd -p -l 4 -s $((0x1fc5264)) "$shared_framework")" = "f4031faa"
+          test "$(dwarfdump --uuid "$shared_framework" | awk '{print $2}')" = \
+               "4C4C4498-5555-3144-A125-526251E39D9D"
+          echo "$FACEBOOK_RARE_SHA256  $rare_framework" | shasum -a 256 --check
+
+          (cd "$source_dir" && zip -qry "${{ github.workspace }}/facebook-loginfix.ipa" Payload)
+          unzip -tq "${{ github.workspace }}/facebook-loginfix.ipa" >/dev/null
 
       - name: Compile Stage 1 dylib
         shell: bash
@@ -107,7 +130,7 @@ jobs:
         run: |
           set -euo pipefail
           cyan \
-            -i "${{ github.workspace }}/facebook.ipa" \
+            -i "${{ github.workspace }}/facebook-loginfix.ipa" \
             -o "${{ github.workspace }}/${OUTPUT_IPA}" \
             -f "${{ github.workspace }}/CleanFeed.dylib" \
             -n "Facebook" -b "com.facebook.Facebook" \
@@ -131,6 +154,21 @@ jobs:
           test "$(plutil -extract CFBundleShortVersionString raw "$app_path/Info.plist")" = "$FACEBOOK_VERSION"
           test "$(plutil -extract CFBundleVersion raw "$app_path/Info.plist")" = "$FACEBOOK_BUILD"
           test "$(plutil -extract CFBundleIdentifier raw "$app_path/Info.plist")" = "com.facebook.Facebook"
+
+          source_shared="$source_app/Frameworks/FBSharedFramework.framework/FBSharedFramework"
+          output_shared="$app_path/Frameworks/FBSharedFramework.framework/FBSharedFramework"
+          test "$(xxd -p -l 4 -s $((0x1fc5264)) "$output_shared")" = "f4031faa"
+          test "$(dwarfdump --uuid "$output_shared" | awk '{print $2}')" = \
+               "4C4C4498-5555-3144-A125-526251E39D9D"
+          source_shared_text_sha="$(otool -s __TEXT __text "$source_shared" | sed '1,2d' | shasum -a 256 | awk '{print $1}')"
+          output_shared_text_sha="$(otool -s __TEXT __text "$output_shared" | sed '1,2d' | shasum -a 256 | awk '{print $1}')"
+          test "$source_shared_text_sha" = "$output_shared_text_sha"
+
+          source_rare="$source_app/Frameworks/FBRarelyUsedFramework.framework/FBRarelyUsedFramework"
+          output_rare="$app_path/Frameworks/FBRarelyUsedFramework.framework/FBRarelyUsedFramework"
+          source_rare_text_sha="$(otool -s __TEXT __text "$source_rare" | sed '1,2d' | shasum -a 256 | awk '{print $1}')"
+          output_rare_text_sha="$(otool -s __TEXT __text "$output_rare" | sed '1,2d' | shasum -a 256 | awk '{print $1}')"
+          test "$source_rare_text_sha" = "$output_rare_text_sha"
 
           test -f "$app_path/Frameworks/CleanFeed.dylib"
           test ! -e "$app_path/Frameworks/CleanFeedStage0.dylib"
@@ -164,19 +202,22 @@ jobs:
 
           ldid -h "$app_path/$executable" 2>&1 | grep -F 'CDHash=' >/dev/null
           ldid -h "$app_path/Frameworks/CleanFeed.dylib" 2>&1 | grep -F 'CDHash=' >/dev/null
+          ldid -h "$output_shared" 2>&1 | grep -F 'CDHash=' >/dev/null
           shasum -a 256 "$ipa" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Create draft release
         uses: softprops/action-gh-release@5be0e66d93ac7ed76da52eca8bb058f665c3a5fe # v2.4.2
         with:
-          tag_name: facebook-536-cleanfeed-stage1-main-tab-${{ github.run_id }}-${{ github.run_attempt }}
-          name: Facebook 536.0.0 — CleanFeed Stage 1
+          tag_name: facebook-536-cleanfeed-stage1-login-fix-${{ github.run_id }}-${{ github.run_attempt }}
+          name: Facebook 536.0.0 — CleanFeed Stage 1 Login Fix
           body: |
             Main-tab filtering build for Facebook 536.0.0 (810658357).
 
             This stage contains one exact, ABI-guarded Objective-C runtime hook. Before Facebook builds its tab bar, it removes the menu item whose bookmark ID is 2392950137. It does not mutate an existing tab bar, selected indexes, the feed, profile tabs, or routes. Glow and Substrate are absent.
 
             Scope warning: in Facebook 536 this bookmark identifies the combined Video Home surface, so Stage 1 can remove ordinary Watch/Video access from the main tab bar together with Reels. Direct links and Reels elsewhere are not blocked yet.
+
+            Apple-resigning compatibility: Facebook's W3C device-key entry point is pinned and changed by one instruction so every caller selects Facebook's existing app-local keychain path. This avoids the Login crash caused when a third-party provisioning profile cannot authorize Meta's private `group.com.facebook.family` app group. Cross-app Meta key sharing is unavailable in this build.
 
             Pseudo-signed for TrollStore/AppSync; it is not an App Store-signed IPA.
           files: ${{ env.OUTPUT_IPA }}

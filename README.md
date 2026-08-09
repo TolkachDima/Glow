@@ -1,6 +1,6 @@
 # Facebook CleanFeed
 
-This branch contains Stage 1 of a crash-isolated replacement for Glow on **Facebook 536.0.0 (810658357)**.
+This branch contains Stage 1 of a crash-isolated replacement for Glow on **Facebook 536.0.0 (810658357)**, plus an exact fix for Login after Apple re-signing.
 
 ## Stage 1: remove the main Reels/Video tab
 
@@ -10,4 +10,10 @@ The implementation validates the exact class, selector and Objective-C type enco
 
 In Facebook 536, bookmark `2392950137` represents the combined Video Home surface. This means Stage 1 may remove ordinary Watch/Video access from the main tab bar together with Reels. It does not yet block Reels in profiles, the feed, search, notifications, or direct links.
 
-Run **Actions → Build Facebook CleanFeed Stage 1 → Run workflow**. The workflow downloads and hash-checks the exact analyzed Facebook IPA and FBSharedFramework binary. Install `Facebook_536.0.0_CleanFeed_Stage1_MainTab.ipa`, cold-launch it three times, leave it open for 30 seconds, verify that the main Reels/Video tab is absent, then background and resume it.
+## Apple-signed Login fix
+
+The supplied wildcard provisioning profile cannot authorize Facebook's private `group.com.facebook.family` app group. On Login, unmodified Facebook asks for that group, receives `nil`, and aborts while constructing the attributes for its W3C device key. The crash occurs in Facebook's own `FBPaymentsW3CClientKitGetOrCreateDeviceBoundKeyPair`; the CleanFeed tab hook is not on the crashing stack.
+
+For this exact Facebook binary, the workflow changes one instruction at the `FBPaymentsW3CClientKitGetOrCreateDeviceBoundKeyPair` entry point in `FBSharedFramework`. Every caller then selects Facebook's existing app-local key lookup/creation path instead of its unavailable Meta-family shared path. This keeps lookup and creation consistent in the default keychain group. It does not restore cross-app Meta key sharing, which is impossible with the third-party profile.
+
+Run **Actions → Build Facebook CleanFeed Stage 1 Login Fix → Run workflow**. The workflow downloads and hash-checks the exact analyzed Facebook IPA and frameworks, verifies the old instruction, applies the one-byte patch, verifies the complete patched framework hash, injects the one CleanFeed dylib, and re-signs every modified binary. Install `Facebook_536.0.0_CleanFeed_Stage1_MainTab_LoginFix.ipa` as a clean install, test Login first, then verify that the main Reels/Video tab is absent, cold-launch three times, and background/resume.
