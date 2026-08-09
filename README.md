@@ -1,6 +1,18 @@
 # Glow for Facebook
 A simple, clean, and powerful tweak for Facebook
 
+## Facebook 536 Following Only — Ponytail build
+
+This branch is rebuilt from `main` and intentionally has one private hook: Facebook's main-feed name is changed to its native chronological `NewsFeedMostRecent` feed. Glow v1.3.1 handles recommendations, the Home Reels carousel, PYMK, story PYMK, and ads; those preferences are enabled automatically.
+
+The previous experimental version had roughly 30 hooks into Facebook's private feed, tab, route, and Reels internals. They are not present here. The companion source is a single file: [`FollowingOnly/FollowingOnly.m`](FollowingOnly/FollowingOnly.m).
+
+Target: **Facebook 536.0.0 (810658357), arm64, iOS 15.1+**. The workflow accepts only the exact analyzed decrypted IPA and creates a pseudo-signed build for TrollStore/AppSync.
+
+After the first launch, long-press the Reels shortcut and choose **Hide**. This uses Facebook's own persistent shortcut setting instead of another fragile tab hook. Deep links or Reels opened from followed profiles are not globally intercepted; doing that safely would require restoring the crash-prone hook surface this branch removes.
+
+Run **Actions → Build Facebook Following Only (Ponytail) → Run workflow**. The exact Facebook IPA URL is already filled in; the result appears in a draft release as `Facebook_536.0.0_FollowingOnly_Ponytail_Glow_v1.3.1.ipa`.
+
 ## Screenshots
 <table>
    <tr>
@@ -45,11 +57,11 @@ Review by [@qbap](https://github.com/qbap) on ONE Jailbreak: https://onejailbrea
 
 <ol>
   <li>Click on <strong>Sync fork</strong>, and if your branch is out-of-date, click on <strong>Update branch</strong>.</li>
-  <li>Navigate to the <strong>Actions tab</strong> in your forked repository and select <strong>Build Glow for Facebook app</strong>.</li>
+  <li>Navigate to the <strong>Actions tab</strong> in your forked repository and select <strong>Build Facebook Following Only (Ponytail)</strong>.</li>
   <li>Click the <strong>Run workflow</strong> button located on the right side.</li>
-  <li>Prepare a decrypted .ipa file <em>(we cannot provide this due to legal reasons)</em>, then upload it to a file provider (e.g., filebin.net, filemail.com, or Dropbox is recommended). Paste the URL of the decrypted IPA file in the provided field.</li>
+  <li>Use the prefilled direct URL to the analyzed decrypted Facebook 536.0.0 IPA.</li>
   <li><strong>NOTE:</strong> Make sure to provide a direct download link to the file, not a link to a webpage. Otherwise, the process will fail.</li>
-  <li>You can also change the BundleID and Display Name if desired.</li>
+  <li>You can change the display name. The bundle ID stays <code>com.facebook.Facebook</code> to preserve Facebook login, keychain, and entitlements.</li>
   <li>Make sure all inputs are correct, then click <strong>Run workflow</strong> to start the process.</li>
   <li>Wait for the build to finish. You can download <strong>Glow for Facebook</strong> app from the releases section of your forked repo. (If you can't find the releases section, go to your forked repo and add /releases to the URL, i.e., github.com/user/Glow/releases.)</li>
 </ol>
