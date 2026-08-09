@@ -1,17 +1,17 @@
 # Glow for Facebook
 A simple, clean, and powerful tweak for Facebook
 
-## Facebook 536 — stable Glow-only build
+## Facebook 536 — Glow + ReelsBlocker RC2
 
-This branch is rebuilt from `main` and injects the unmodified Glow v1.3.1 release only. It has no companion dylib, custom constructor, or additional Facebook hook.
+This branch starts from the confirmed-working Glow-only build and adds a narrowly scoped Reels blocker for **Facebook 536.0.0 (810658357), arm64, iOS 15.1+**.
 
-The previous experimental companion caused a launch crash and was removed completely. Target: **Facebook 536.0.0 (810658357), arm64, iOS 15.1+**. The workflow accepts only the exact analyzed decrypted IPA and creates a pseudo-signed build for TrollStore/AppSync.
+Unlike the previous crashing experiment, `ReelsBlocker` does not patch a function during launch and does not link to Substrate. It waits one second, verifies the exact Facebook version/build and then installs four encoding-checked Objective-C method replacements.
 
-In Glow settings, enable **Remove recommendations**, **Remove Reels carousel**, **Remove PYMK**, **Remove Story PYMK**, and **Remove ads**. Use Facebook's native **Feeds** tab for content from subscriptions. Long-press the Reels shortcut and choose **Hide**.
+It removes Facebook's combined Video/Reels shortcut by exact bookmark ID, removes profile Reels tabs by exact `itemId`, and rejects exact Shorts/Reels intent classes and URLs. Changes to tab arrays are deferred until Facebook finishes its own setter call, then the selected index is moved before an item is removed. Ordinary Watch/VOD posts and routes remain available even though the combined shortcut is hidden.
 
-This stable build does not force Home into Feeds and does not block every Reels deep link or profile tab. Those behaviors require private Facebook hooks and were the source of the crash.
+Glow preferences for its Reels carousel, recommendations, PYMK, Story PYMK and ads filters are enabled automatically. The workflow only accepts the exact analyzed IPA and creates a pseudo-signed TrollStore/AppSync build.
 
-Run **Actions → Build Facebook Glow Only (Stable) → Run workflow**. The exact Facebook IPA URL is already filled in; the result appears in a draft release as `Facebook_536.0.0_GlowOnly_Stable_v1.3.1.ipa`.
+Run **Actions → Build Facebook Glow + Safe Reels Blocker → Run workflow**. The result appears in a draft release as `Facebook_536.0.0_Glow_ReelsBlocker_RC2.ipa`.
 
 ## Screenshots
 <table>
@@ -57,7 +57,7 @@ Review by [@qbap](https://github.com/qbap) on ONE Jailbreak: https://onejailbrea
 
 <ol>
   <li>Click on <strong>Sync fork</strong>, and if your branch is out-of-date, click on <strong>Update branch</strong>.</li>
-  <li>Navigate to the <strong>Actions tab</strong> in your forked repository and select <strong>Build Facebook Glow Only (Stable)</strong>.</li>
+  <li>Navigate to the <strong>Actions tab</strong> in your forked repository and select <strong>Build Facebook Glow + Safe Reels Blocker</strong>.</li>
   <li>Click the <strong>Run workflow</strong> button located on the right side.</li>
   <li>Use the prefilled direct URL to the analyzed decrypted Facebook 536.0.0 IPA.</li>
   <li><strong>NOTE:</strong> Make sure to provide a direct download link to the file, not a link to a webpage. Otherwise, the process will fail.</li>

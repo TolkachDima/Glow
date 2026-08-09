@@ -1,4 +1,4 @@
-name: Build Facebook Glow Only (Stable)
+name: Build Facebook Glow + Safe Reels Blocker
 
 on:
   workflow_dispatch:
@@ -26,7 +26,7 @@ env:
   CYAN_SHA256: "ac2c49312b27c5717f2c5294eb875ba9f280875dd2fabb1c855ce7ba192b3ad2"
   GLOW_TAG: "v1.3.1"
   GLOW_SHA256: "5ef3af7d5291b13cf012ecb0bffa9b7723d437a6590466b5da2ea67feb0f39b4"
-  OUTPUT_IPA: "Facebook_536.0.0_GlowOnly_Stable_v1.3.1.ipa"
+  OUTPUT_IPA: "Facebook_536.0.0_Glow_ReelsBlocker_RC2.ipa"
 
 jobs:
   build:
@@ -66,6 +66,35 @@ jobs:
           test "$(plutil -extract CFBundleVersion raw "$app_path/Info.plist")" = "$FACEBOOK_BUILD"
           test "$(plutil -extract CFBundleIdentifier raw "$app_path/Info.plist")" = "com.facebook.Facebook"
 
+      - name: Test and compile ReelsBlocker
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${{ github.workspace }}/build"
+          xcrun --sdk macosx clang \
+            -fobjc-arc -fblocks -Wall -Wextra -Werror -DRB_TEST \
+            -framework Foundation \
+            main/ReelsBlocker/ReelsBlocker.m \
+            -o "${{ github.workspace }}/build/reels-blocker-tests"
+          "${{ github.workspace }}/build/reels-blocker-tests"
+
+          xcrun --sdk iphoneos clang \
+            -arch arm64 -miphoneos-version-min=15.1 \
+            -fobjc-arc -fblocks -fvisibility=hidden -Wall -Wextra -Werror \
+            -dynamiclib -install_name '@rpath/ReelsBlocker.dylib' \
+            -framework Foundation -framework UIKit \
+            main/ReelsBlocker/ReelsBlocker.m \
+            -o "${{ github.workspace }}/ReelsBlocker.dylib"
+          test "$(lipo -archs "${{ github.workspace }}/ReelsBlocker.dylib")" = "arm64"
+          otool -D "${{ github.workspace }}/ReelsBlocker.dylib" | grep -F '@rpath/ReelsBlocker.dylib' >/dev/null
+          if otool -L "${{ github.workspace }}/ReelsBlocker.dylib" | grep -F 'CydiaSubstrate'; then
+            echo "ReelsBlocker must not load Substrate" >&2
+            exit 1
+          fi
+          strings "${{ github.workspace }}/ReelsBlocker.dylib" | grep -F 'FBRootIntentHandler' >/dev/null
+          strings "${{ github.workspace }}/ReelsBlocker.dylib" | grep -F 'FBVideoHomeUnifiedPlayerIntentTarget' >/dev/null
+          strings "${{ github.workspace }}/ReelsBlocker.dylib" | grep -F '2392950137' >/dev/null
+
       - name: Install pinned packager
         shell: bash
         run: |
@@ -91,7 +120,7 @@ jobs:
             --output "${{ github.workspace }}/glow.deb"
           echo "$GLOW_SHA256  ${{ github.workspace }}/glow.deb" | shasum -a 256 --check
 
-      - name: Inject Glow only
+      - name: Inject Glow and ReelsBlocker
         shell: bash
         env:
           DISPLAY_NAME: ${{ inputs.display_name }}
@@ -100,7 +129,7 @@ jobs:
           cyan \
             -i "${{ github.workspace }}/facebook.ipa" \
             -o "${{ github.workspace }}/${OUTPUT_IPA}" \
-            -f "${{ github.workspace }}/glow.deb" \
+            -f "${{ github.workspace }}/glow.deb" "${{ github.workspace }}/ReelsBlocker.dylib" \
             -n "$DISPLAY_NAME" -b "com.facebook.Facebook" \
             -u -w -e -s --overwrite
 
@@ -119,29 +148,31 @@ jobs:
           test "$(plutil -extract CFBundleVersion raw "$app_path/Info.plist")" = "$FACEBOOK_BUILD"
           test "$(plutil -extract CFBundleIdentifier raw "$app_path/Info.plist")" = "com.facebook.Facebook"
           test -f "$app_path/Frameworks/Glow.dylib"
-          test ! -e "$app_path/Frameworks/FollowingOnly.dylib"
+          test -f "$app_path/Frameworks/ReelsBlocker.dylib"
           test -f "$app_path/Frameworks/CydiaSubstrate.framework/CydiaSubstrate"
           test -d "$app_path/Glow.bundle"
           otool -L "$app_path/$executable" | grep -F '@rpath/Glow.dylib' | grep -F 'weak' >/dev/null
-          if otool -L "$app_path/$executable" | grep -F '@rpath/FollowingOnly.dylib'; then
-            echo "unexpected FollowingOnly load command" >&2
+          otool -L "$app_path/$executable" | grep -F '@rpath/ReelsBlocker.dylib' | grep -F 'weak' >/dev/null
+          if otool -L "$app_path/Frameworks/ReelsBlocker.dylib" | grep -F 'CydiaSubstrate'; then
+            echo "unexpected ReelsBlocker Substrate dependency" >&2
             exit 1
           fi
           ldid -h "$app_path/$executable" 2>&1 | grep -F 'CDHash=' >/dev/null
           ldid -h "$app_path/Frameworks/Glow.dylib" 2>&1 | grep -F 'CDHash=' >/dev/null
+          ldid -h "$app_path/Frameworks/ReelsBlocker.dylib" 2>&1 | grep -F 'CDHash=' >/dev/null
           shasum -a 256 "$ipa" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Create draft release
         uses: softprops/action-gh-release@5be0e66d93ac7ed76da52eca8bb058f665c3a5fe # v2.4.2
         with:
-          tag_name: facebook-536-glow-only-stable-${{ github.run_id }}-${{ github.run_attempt }}
-          name: Facebook 536.0.0 — Glow Only (Stable)
+          tag_name: facebook-536-reels-blocker-rc2-${{ github.run_id }}-${{ github.run_attempt }}
+          name: Facebook 536.0.0 — Glow + ReelsBlocker RC2
           body: |
-            Stable control build for Facebook 536.0.0 (810658357).
+            Device-test candidate for Facebook 536.0.0 (810658357).
 
-            It injects the unmodified Glow v1.3.1 release only. There is no FollowingOnly companion, custom constructor, or additional Facebook hook.
+            It keeps the known-working Glow v1.3.1 base and adds a version-guarded ReelsBlocker. The blocker has no Substrate dependency or function patch, seeds only Glow's verified filters, then delays all private Facebook hooks until after launch.
 
-            Enable Remove recommendations, Remove Reels carousel, Remove PYMK, Remove Story PYMK, and Remove ads in Glow. Open Facebook's Feeds tab for subscriptions, then long-press the Reels shortcut and choose Hide. The IPA is pseudo-signed for TrollStore/AppSync, not for normal App Store installation.
+            The combined Video/Reels shortcut and exact Reels profile tabs, routes, and intent targets are blocked. Ordinary Watch/VOD posts and routes are deliberately preserved. The IPA is pseudo-signed for TrollStore/AppSync, not for normal App Store installation.
           files: ${{ env.OUTPUT_IPA }}
           draft: true
 
