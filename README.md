@@ -1,43 +1,22 @@
-# Facebook Glow — Framework Stage F3
+# Facebook Glow — Framework Stage F4
 
-This branch is a minimal correction stage for exact **Facebook 536.0.0
-(810658357)** and **Glow 1.3.1**.
+This branch adds a minimal Marketplace ads gate to exact **Facebook 536.0.0
+(810658357)** and **Glow 1.3.1**. It is built directly on the device-tested
+Stage F3 behavior.
 
-## What F2 device testing proved
+## Preserved Stage F3 behavior
 
-Stage F2 launched, completed Login, and remained usable, but the bottom Video
-shortcut and Home Reels were still visible.
+Stage F4 keeps the existing changes unchanged:
 
-The main-tab hook and its ABI were correct. The predicate was not: Facebook 536
-constructs bookmark `2392950137` as an exact `FBNativeMenuItem`, while F2 only
-accepted `FBBookmarkMenuItem`. The hook therefore forwarded the original array.
+- Glow flags `noAds`, `noRecs`, `noReels`, `noPYMK`, and `noStoryPYMK` are
+  enabled in the `com.dvntm.glow` suite;
+- the combined Video Home/Watch bottom shortcut (`2392950137`) is removed when
+  represented by the exact `FBNativeMenuItem` or `FBBookmarkMenuItem` classes;
+- the exact profile/page subnav item whose `itemId` is `REELS` is removed with
+  selected-index remapping.
 
-## Stage F3 changes
-
-The existing `FBTabBarViewController -setMenuItems:` hook now accepts exactly
-two menu-item classes after validating `-bookmarkID` as `@16@0:8` on both:
-
-- `FBNativeMenuItem`;
-- `FBBookmarkMenuItem`.
-
-It still removes only bookmark `2392950137`, fails open on unexpected models,
-preserves order, and calls Facebook's original setter once.
-
-Stage F3 also enables five existing Glow filters through Glow's public
-persistent suite `com.dvntm.glow`:
-
-- `noAds`;
-- `noRecs`;
-- `noReels`;
-- `noPYMK`;
-- `noStoryPYMK`.
-
-This reuses Glow's already device-tested model hook instead of duplicating the
-private `FBMemModelObject`/Pando ABI. The exact F2 profile-subnav hook remains
-unchanged and removes one `FBNavigationItemSubnavItem` whose `itemId` is
-`REELS`, with atomic selected-index remapping.
-
-The carrier remains the extensionless framework proven by Stage F0:
+The carrier remains the extensionless framework accepted by Glow's sideload
+guard:
 
 ```text
 Frameworks/
@@ -47,58 +26,77 @@ Frameworks/
     Info.plist
 ```
 
-There is no extra loose dylib, Substrate dependency, delayed view traversal,
-live tab-array cleanup, route hook, private aggregate access, logging, network
-code, or Facebook binary patch.
+## Stage F4 Marketplace change
+
+Marketplace Home is a React Native/Hermes/Relay surface, so Glow's normal
+`FBMemModelObject` filters do not clean it. Stage F4 does not touch Marketplace
+UI arrays, GraphQL payloads, network tasks, or Hermes bytecode. It intercepts
+only these two exact values on `RCTMobileConfigNative`:
+
+- `mp_home_data_fetch_2025:should_gate_out_ad_queries_until_user_scroll` →
+  boxed `true`;
+- `mp_home_data_fetch_2025:get_scroll_distance_for_ads_query` →
+  `{ isSafe: true, value: 2147483647 }`.
+
+Facebook's original getter is called first for both keys. The replacement is
+used only after validating the original return type; every other MobileConfig
+key is returned unchanged. Both methods and their ABI (`@24@0:8@16`) are
+validated before either implementation is changed. The inert distance hook is
+installed first, then the Boolean gate.
+
+Static tracing of Facebook's Hermes bundle shows that these values keep the
+Marketplace Ads, Themed Ads, and Boosted Listing Ads companion queries gated,
+including after scrolling. Organic Marketplace data and pagination use a
+separate path and remain enabled.
 
 ## Exact scope
 
-Bookmark `2392950137` is the combined Video Home/Watch shortcut, not a
-Reels-only bookmark. Stage F3 intentionally removes that bottom shortcut,
-including ordinary Watch access from that entry point.
+Stage F4 targets the three known Marketplace advertising query companions. It
+does not:
 
-Glow 1.3.1 filters these known model signals:
+- redirect Marketplace to Following;
+- make listings chronological or subscriptions-only;
+- re-rank or remove ordinary organic listings;
+- promise removal of every recommendation module;
+- prove that a sponsored-looking tile can never be injected into an organic
+  server response.
 
-- `SPONSORED` and non-null `sponsoredData`;
-- `ENGAGEMENT`;
-- `FB_SHORTS`;
-- `ENGAGEMENT_QP`;
-- `PYMK_STORY`.
-
-This stage therefore targets the currently observed bottom shortcut, Home Reels
-carousel, recommended units, ads, and People You May Know. It does **not** yet
-prove removal of every vertical-video route, every server recommendation type,
-search results, notifications, generic players, or a strict Following-only
-query.
+Search, filters, location, product details, Saved, Inbox, seller messaging,
+selling flows, Your listings, and explicit Marketplace deep links are not
+intercepted.
 
 ## Reproducible A/B build
 
-Run **Actions → Build Facebook Glow Framework Stage F3 → Run workflow**.
+Run **Actions → Build Facebook Glow Framework Stage F4 → Run workflow**.
 
-The workflow pins Facebook, FBSharedFramework, FBRarelyUsedFramework, Glow, and
-cyan. It reconstructs the prior F2 carrier from commit
-`4b0a89e2b51a1c84c23b8062c4eaaada77b315c7`, then independently builds F2 and
-F3 from one Glow-only base. It verifies carrier UUID/text hashes, initializer
-order, `FBSharedFramework < Glow < carrier` load order, and unchanged Facebook
-and Glow executable code.
+The workflow reconstructs the exact Stage F3 control from commit
+`2ba5b444bbbe92fe7c389f7ceb5dc7c8103c692a`, then independently creates Stage
+F3 and Stage F4 from one Glow-only base. It pins Facebook, FBSharedFramework,
+FBRarelyUsedFramework, Glow, Cyan, source hashes, carrier UUIDs, and executable
+text hashes. It also verifies initializer and load order:
 
-Action outputs are pseudo-signed for TrollStore/AppSync. For ordinary install,
-sign the final IPA with an Apple Development identity and provisioning profile,
-keeping bundle ID exactly `com.facebook.Facebook`.
+```text
+FBSharedFramework < Glow < CleanFeedStageF0.framework
+```
+
+Action outputs are pseudo-signed for TrollStore/AppSync. For normal iOS
+installation, sign the final IPA with an Apple Development identity and a
+matching provisioning profile while keeping bundle ID
+`com.facebook.Facebook`.
 
 ## Device acceptance
 
-1. Install Stage F3 and cold-launch three times.
-2. Complete Login, terminate, and relaunch.
-3. Confirm the bottom Video/Watch shortcut is absent.
-4. Scroll Home through locations that previously showed Reels and recommendations.
-5. Open a person and a Page profile; confirm the exact Reels subnav is absent.
-6. Open every remaining main tab and play an ordinary video from a profile.
-7. Background and resume.
-8. Long-press a tab and confirm Glow settings still open with the five filters enabled.
-9. Preserve any `.ips`. To reproduce the old F2 behavior, delete Facebook and
-   clean-install signed F2; installing it over F3 keeps F3's persisted Glow keys
-   and is not a valid control.
+1. Cold-launch Stage F4 three times and complete Login/relaunch.
+2. Open Marketplace, pull to refresh, and scroll through at least three
+   pagination cycles.
+3. Confirm organic listings continue and no Sponsored, Ad, Promoted, or
+   Boosted card appears before or after scrolling.
+4. Open a product and return; test Search, filters/location, Saved, Inbox and
+   seller messaging, Sell/create draft, and Your listings.
+5. Open an external product/search/inbox link and confirm its destination is
+   preserved.
+6. Switch tabs repeatedly, background/resume, and recheck the Stage F3 Home,
+   bottom-tab, profile-Reels, and Glow-settings behavior.
+7. Preserve any `.ips` if the app exits.
 
-Only a clean device pass authorizes a later isolated route or remaining-feed
-stage.
+Only a clean device pass authorizes treating F4 as the new baseline.
