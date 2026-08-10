@@ -1,4 +1,4 @@
-name: Build Facebook Glow Framework Stage F1
+name: Build Facebook Glow Framework Stage F2
 
 on:
   workflow_dispatch:
@@ -19,15 +19,21 @@ env:
   GLOW_DEB_SHA256: "5ef3af7d5291b13cf012ecb0bffa9b7723d437a6590466b5da2ea67feb0f39b4"
   GLOW_UUID: "DC7AB27A-D449-31E1-8217-25269E00E2A9"
   GLOW_TEXT_SHA256: "10e8ed27726ba99c26d768ab48d6a645c605fe3acf29fb4cd4470caecfe5cc6d"
+  F1_SOURCE_SHA256: "bcc907ad81fb6a293fc5076d56db6ca0fdcedc9d5223ab1ab691f063f309b3ab"
+  F1_CARRIER_UUID: "10A8A96B-980C-3DE0-833E-CDC4A782ACBD"
+  F1_CARRIER_TEXT_SHA256: "cea5b9ff66deefefda2de4ef4fb8091bda57b5cf75cad6496f1a1a963f466336"
+  F2_SOURCE_SHA256: "8024b0d7d5ba2556f68daabaa0b6e2b688038b7942fb46f8aeead674285bcb92"
+  F2_CARRIER_UUID: "1235E53D-CDF0-33EA-AD99-5F4312656417"
+  F2_CARRIER_TEXT_SHA256: "54b11bf304ce6dde762de4fed0a2008c0c86d9837e045b051066c9c29206600d"
   CYAN_COMMIT: "740d3716dcd98c20c000f12cdb88f1f0b2a533a4"
   CYAN_SHA256: "ac2c49312b27c5717f2c5294eb875ba9f280875dd2fabb1c855ce7ba192b3ad2"
-  BASE_IPA: "Facebook_536.0.0_GlowOnly_F1_Base.ipa"
-  CONTROL_IPA: "Facebook_536.0.0_Glow_Framework_StageF0_Control.ipa"
-  CANDIDATE_IPA: "Facebook_536.0.0_Glow_Framework_StageF1_MainTab.ipa"
+  BASE_IPA: "Facebook_536.0.0_GlowOnly_F2_Base.ipa"
+  CONTROL_IPA: "Facebook_536.0.0_Glow_Framework_StageF1_MainTab_Control.ipa"
+  CANDIDATE_IPA: "Facebook_536.0.0_Glow_Framework_StageF2_ProfileTab.ipa"
 
 jobs:
   build:
-    name: Build and verify one-hook framework A/B
+    name: Build and verify two-hook framework A/B
     runs-on: macos-latest
     permissions:
       contents: write
@@ -48,7 +54,7 @@ jobs:
             | shasum -a 256 --check
           unzip -tq "${{ github.workspace }}/facebook.ipa" >/dev/null
 
-          source_dir="$RUNNER_TEMP/f0-source"
+          source_dir="$RUNNER_TEMP/f2-source"
           mkdir -p "$source_dir"
           unzip -q "${{ github.workspace }}/facebook.ipa" -d "$source_dir"
           app_path="$(find "$source_dir/Payload" -maxdepth 1 -type d -name '*.app' -print -quit)"
@@ -70,25 +76,19 @@ jobs:
           echo "$GLOW_DEB_SHA256  ${{ github.workspace }}/glow.deb" \
             | shasum -a 256 --check
 
-      - name: Build Stage F0 control and Stage F1 candidate frameworks
+      - name: Build Stage F1 control and Stage F2 candidate frameworks
         shell: bash
         run: |
           set -euo pipefail
-          control_framework="$RUNNER_TEMP/f0-control/CleanFeedStageF0.framework"
-          candidate_framework="$RUNNER_TEMP/f1-candidate/CleanFeedStageF0.framework"
+          control_framework="$RUNNER_TEMP/f1-control/CleanFeedStageF0.framework"
+          candidate_framework="$RUNNER_TEMP/f2-candidate/CleanFeedStageF0.framework"
           control_binary="$control_framework/CleanFeedStageF0"
           candidate_binary="$candidate_framework/CleanFeedStageF0"
           mkdir -p "$control_framework" "$candidate_framework"
           cp main/F0/Info.plist "$control_framework/Info.plist"
           cp main/F0/Info.plist "$candidate_framework/Info.plist"
-
-          xcrun --sdk iphoneos clang \
-            -target arm64-apple-ios15.1 -Os \
-            -fvisibility=hidden -fno-stack-protector -fno-unwind-tables \
-            -Wall -Wextra -Werror -dynamiclib \
-            -Wl,-install_name,@rpath/CleanFeedStageF0.framework/CleanFeedStageF0 \
-            -Wl,-dead_strip \
-            main/F0/Inert.c -o "$control_binary"
+          echo "$F1_SOURCE_SHA256  main/F1/MainTab.m" | shasum -a 256 --check
+          echo "$F2_SOURCE_SHA256  main/F2/ProfileTab.m" | shasum -a 256 --check
 
           xcrun --sdk iphoneos clang \
             -target arm64-apple-ios15.1 -Os \
@@ -97,6 +97,15 @@ jobs:
             -Wl,-install_name,@rpath/CleanFeedStageF0.framework/CleanFeedStageF0 \
             -Wl,-dead_strip \
             main/F1/MainTab.m -framework Foundation \
+            -o "$control_binary"
+
+          xcrun --sdk iphoneos clang \
+            -target arm64-apple-ios15.1 -Os \
+            -fobjc-arc -fvisibility=hidden \
+            -Wall -Wextra -Werror -dynamiclib \
+            -Wl,-install_name,@rpath/CleanFeedStageF0.framework/CleanFeedStageF0 \
+            -Wl,-dead_strip \
+            main/F1/MainTab.m main/F2/ProfileTab.m -framework Foundation \
             -o "$candidate_binary"
 
           cmp "$control_framework/Info.plist" "$candidate_framework/Info.plist"
@@ -104,56 +113,61 @@ jobs:
           test "$(plutil -extract CFBundleExecutable raw "$control_framework/Info.plist")" = "CleanFeedStageF0"
           test "$(plutil -extract CFBundlePackageType raw "$control_framework/Info.plist")" = "FMWK"
 
-          test "$(lipo -archs "$control_binary")" = "arm64"
-          otool -D "$control_binary" | grep -Fx '@rpath/CleanFeedStageF0.framework/CleanFeedStageF0' >/dev/null
-          test "$(otool -L "$control_binary" | sed '1d' | wc -l | tr -d ' ')" = "2"
-          otool -L "$control_binary" | grep -F '/usr/lib/libSystem.B.dylib' >/dev/null
-          if otool -L "$control_binary" | grep -E 'Foundation|UIKit|CydiaSubstrate|libswift'; then
-            echo "F0 has a forbidden runtime dependency" >&2
-            exit 1
-          fi
-          test -z "$(nm -u "$control_binary")"
-          test "$(xcrun dyld_info -inits "$control_binary" | grep -c '0x' || true)" = "0"
-          if otool -l "$control_binary" | grep -E '__mod_init_func|__init_offsets|__objc|__swift'; then
-            echo "F0 must not contain initializers, Objective-C, or Swift metadata" >&2
-            exit 1
-          fi
-          if grep -Eq '__attribute__.*constructor|^[[:space:]]*#(include|import)|objc|dispatch|dlopen|dlsym|NSUserDefaults|MSHook' main/F0/Inert.c; then
-            echo "F0 source contains executable runtime behavior" >&2
-            exit 1
-          fi
+          for binary in "$control_binary" "$candidate_binary"; do
+            test "$(lipo -archs "$binary")" = "arm64"
+            otool -D "$binary" | grep -Fx '@rpath/CleanFeedStageF0.framework/CleanFeedStageF0' >/dev/null
+            test "$(otool -L "$binary" | sed '1d' | wc -l | tr -d ' ')" = "5"
+            otool -L "$binary" | grep -F '/System/Library/Frameworks/Foundation.framework/Foundation' >/dev/null
+            otool -L "$binary" | grep -F '/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation' >/dev/null
+            otool -L "$binary" | grep -F '/usr/lib/libobjc.A.dylib' >/dev/null
+            otool -L "$binary" | grep -F '/usr/lib/libSystem.B.dylib' >/dev/null
+            if otool -L "$binary" | grep -E 'UIKit|CydiaSubstrate|libswift'; then
+              echo "CleanFeed carrier has a forbidden runtime dependency" >&2
+              exit 1
+            fi
+            if nm -u "$binary" | grep -E 'dispatch|dlopen|dlsym|NSUserDefaults|UIApplication|MSHook'; then
+              echo "CleanFeed carrier has a forbidden runtime symbol" >&2
+              exit 1
+            fi
+            nm -u "$binary" | grep -Fx '_method_setImplementation' >/dev/null
+            strings -a "$binary" | grep -Fx 'FBTabBarViewController' >/dev/null
+            strings -a "$binary" | grep -Fx 'FBBookmarkMenuItem' >/dev/null
+            strings -a "$binary" | grep -Fx 'setMenuItems:' >/dev/null
+            strings -a "$binary" | grep -Fx 'bookmarkID' >/dev/null
+            strings -a "$binary" | grep -Fx '2392950137' >/dev/null
+          done
 
-          test "$(lipo -archs "$candidate_binary")" = "arm64"
-          otool -D "$candidate_binary" | grep -Fx '@rpath/CleanFeedStageF0.framework/CleanFeedStageF0' >/dev/null
-          test "$(otool -L "$candidate_binary" | sed '1d' | wc -l | tr -d ' ')" = "5"
-          otool -L "$candidate_binary" | grep -F '/System/Library/Frameworks/Foundation.framework/Foundation' >/dev/null
-          otool -L "$candidate_binary" | grep -F '/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation' >/dev/null
-          otool -L "$candidate_binary" | grep -F '/usr/lib/libobjc.A.dylib' >/dev/null
-          otool -L "$candidate_binary" | grep -F '/usr/lib/libSystem.B.dylib' >/dev/null
-          if otool -L "$candidate_binary" | grep -E 'UIKit|CydiaSubstrate|libswift'; then
-            echo "F1 has a forbidden runtime dependency" >&2
-            exit 1
-          fi
-          test "$(xcrun dyld_info -inits "$candidate_binary" | grep -c '0x')" = "1"
-          if nm -u "$candidate_binary" | grep -E 'dispatch|dlopen|dlsym|NSUserDefaults|UIApplication|MSHook'; then
-            echo "F1 contains a forbidden runtime symbol" >&2
-            exit 1
-          fi
-          nm -u "$candidate_binary" | grep -Fx '_method_setImplementation' >/dev/null
-          strings -a "$candidate_binary" | grep -Fx 'FBTabBarViewController' >/dev/null
-          strings -a "$candidate_binary" | grep -Fx 'FBBookmarkMenuItem' >/dev/null
-          strings -a "$candidate_binary" | grep -Fx 'setMenuItems:' >/dev/null
-          strings -a "$candidate_binary" | grep -Fx 'bookmarkID' >/dev/null
-          strings -a "$candidate_binary" | grep -Fx '2392950137' >/dev/null
+          test "$(xcrun dyld_info -inits "$control_binary" | grep -c '0x')" = "1"
+          test "$(dwarfdump --uuid "$control_binary" | awk '{print $2}')" = "$F1_CARRIER_UUID"
+          test "$(otool -s __TEXT __text "$control_binary" | sed '1,2d' | shasum -a 256 | awk '{print $1}')" = \
+               "$F1_CARRIER_TEXT_SHA256"
+
+          test "$(xcrun dyld_info -inits "$candidate_binary" | grep -c '0x')" = "2"
+          f1_init_line="$(xcrun dyld_info -inits "$candidate_binary" | grep -n '_CleanFeedInitialize' | cut -d: -f1)"
+          f2_init_line="$(xcrun dyld_info -inits "$candidate_binary" | grep -n '_CleanFeedProfileTabInitialize' | cut -d: -f1)"
+          test "$f1_init_line" -lt "$f2_init_line"
+          test "$(dwarfdump --uuid "$candidate_binary" | awk '{print $2}')" = "$F2_CARRIER_UUID"
+          test "$(otool -s __TEXT __text "$candidate_binary" | sed '1,2d' | shasum -a 256 | awk '{print $1}')" = \
+               "$F2_CARRIER_TEXT_SHA256"
+          nm -u "$candidate_binary" | grep -Fx '_class_getClassMethod' >/dev/null
+          nm -u "$candidate_binary" | grep -Fx '_object_getClass' >/dev/null
+          strings -a "$candidate_binary" | grep -Fx 'FBNavigationItemSubnavRenderModel' >/dev/null
+          strings -a "$candidate_binary" | grep -Fx 'FBNavigationItemSubnavItem' >/dev/null
+          strings -a "$candidate_binary" | grep -Fx 'readyWithItems:selectedIndex:' >/dev/null
+          strings -a "$candidate_binary" | grep -Fx 'itemId' >/dev/null
+          strings -a "$candidate_binary" | grep -Fx 'REELS' >/dev/null
+          strings -a "$candidate_binary" | grep -Fx '@32@0:8@16q24' >/dev/null
+          strings -a "$candidate_binary" | grep -Fx '@16@0:8' >/dev/null
           test "$(grep -c 'method_setImplementation' main/F1/MainTab.m)" = "1"
+          test "$(grep -c 'method_setImplementation' main/F2/ProfileTab.m)" = "1"
 
       - name: Install pinned packager
         shell: bash
         run: |
           set -euo pipefail
           brew install ldid
-          export PIPX_HOME="$RUNNER_TEMP/f0-pipx-home"
-          export PIPX_BIN_DIR="$RUNNER_TEMP/f0-pipx-bin"
+          export PIPX_HOME="$RUNNER_TEMP/f2-pipx-home"
+          export PIPX_BIN_DIR="$RUNNER_TEMP/f2-pipx-bin"
           mkdir -p "$PIPX_HOME" "$PIPX_BIN_DIR"
           curl --fail --location --retry 3 \
             "https://github.com/asdfzxcvbn/pyzule-rw/archive/${CYAN_COMMIT}.zip" \
@@ -174,21 +188,21 @@ jobs:
             -n "Facebook" -b "com.facebook.Facebook" \
             -u -w -e -s --overwrite
 
-      - name: Build independent Stage F0 and Stage F1 artifacts
+      - name: Build independent Stage F1 and Stage F2 artifacts
         shell: bash
         run: |
           set -euo pipefail
           cyan \
             -i "${{ github.workspace }}/${BASE_IPA}" \
             -o "${{ github.workspace }}/${CONTROL_IPA}" \
-            -f "$RUNNER_TEMP/f0-control/CleanFeedStageF0.framework" \
+            -f "$RUNNER_TEMP/f1-control/CleanFeedStageF0.framework" \
             -n "Facebook" -b "com.facebook.Facebook" \
             -u -w -e -s --overwrite
 
           cyan \
             -i "${{ github.workspace }}/${BASE_IPA}" \
             -o "${{ github.workspace }}/${CANDIDATE_IPA}" \
-            -f "$RUNNER_TEMP/f1-candidate/CleanFeedStageF0.framework" \
+            -f "$RUNNER_TEMP/f2-candidate/CleanFeedStageF0.framework" \
             -n "Facebook" -b "com.facebook.Facebook" \
             -u -w -e -s --overwrite
 
@@ -200,7 +214,7 @@ jobs:
           normalize_ipa() {
             ipa="$1"
             label="$2"
-            unpacked="$RUNNER_TEMP/f0-normalize-$label"
+            unpacked="$RUNNER_TEMP/f2-normalize-$label"
             normalized="${ipa%.ipa}.normalized.ipa"
             mkdir -p "$unpacked"
             unzip -q "$ipa" -d "$unpacked"
@@ -215,14 +229,14 @@ jobs:
           normalize_ipa "${{ github.workspace }}/${CONTROL_IPA}" control
           normalize_ipa "${{ github.workspace }}/${CANDIDATE_IPA}" candidate
 
-      - name: Verify Stage F0/F1 A/B artifacts
+      - name: Verify Stage F1/F2 A/B artifacts
         shell: bash
         run: |
           set -euo pipefail
 
-          control_dir="$RUNNER_TEMP/f1-control-artifact"
-          candidate_dir="$RUNNER_TEMP/f1-candidate-artifact"
-          source_dir="$RUNNER_TEMP/f0-source"
+          control_dir="$RUNNER_TEMP/f2-control-artifact"
+          candidate_dir="$RUNNER_TEMP/f2-candidate-artifact"
+          source_dir="$RUNNER_TEMP/f2-source"
           mkdir -p "$control_dir" "$candidate_dir"
           unzip -tq "${{ github.workspace }}/${CONTROL_IPA}" >/dev/null
           unzip -tq "${{ github.workspace }}/${CANDIDATE_IPA}" >/dev/null
@@ -254,59 +268,68 @@ jobs:
             test -f "$app/Frameworks/CleanFeedStageF0.framework/CleanFeedStageF0"
           done
 
-          f0_framework="$control_app/Frameworks/CleanFeedStageF0.framework"
-          f0_binary="$f0_framework/CleanFeedStageF0"
-          f1_framework="$candidate_app/Frameworks/CleanFeedStageF0.framework"
+          f1_framework="$control_app/Frameworks/CleanFeedStageF0.framework"
           f1_binary="$f1_framework/CleanFeedStageF0"
-          test -d "$f0_framework"
-          test -f "$f0_binary"
+          f2_framework="$candidate_app/Frameworks/CleanFeedStageF0.framework"
+          f2_binary="$f2_framework/CleanFeedStageF0"
           test -d "$f1_framework"
           test -f "$f1_binary"
-          cmp "$f0_framework/Info.plist" "$f1_framework/Info.plist"
+          test -d "$f2_framework"
+          test -f "$f2_binary"
+          cmp "$f1_framework/Info.plist" "$f2_framework/Info.plist"
           test ! -e "$candidate_app/Frameworks/CleanFeedStageF0.dylib"
-          test "$(plutil -extract CFBundleExecutable raw "$f0_framework/Info.plist")" = "CleanFeedStageF0"
-          test "$(lipo -archs "$f0_binary")" = "arm64"
-          otool -D "$f0_binary" | grep -Fx '@rpath/CleanFeedStageF0.framework/CleanFeedStageF0' >/dev/null
-          test "$(otool -L "$f0_binary" | sed '1d' | wc -l | tr -d ' ')" = "2"
-          otool -L "$f0_binary" | grep -F '/usr/lib/libSystem.B.dylib' >/dev/null
-          test -z "$(nm -u "$f0_binary")"
-          test "$(xcrun dyld_info -inits "$f0_binary" | grep -c '0x' || true)" = "0"
-          if otool -l "$f0_binary" | grep -E '__mod_init_func|__init_offsets|__objc|__swift'; then
-            echo "Embedded F0 is not inert" >&2
-            exit 1
-          fi
-          test "$(dwarfdump --uuid "$RUNNER_TEMP/f0-control/CleanFeedStageF0.framework/CleanFeedStageF0" | awk '{print $2}')" = \
-               "$(dwarfdump --uuid "$f0_binary" | awk '{print $2}')"
+          for binary in "$f1_binary" "$f2_binary"; do
+            test "$(lipo -archs "$binary")" = "arm64"
+            otool -D "$binary" | grep -Fx '@rpath/CleanFeedStageF0.framework/CleanFeedStageF0' >/dev/null
+            test "$(otool -L "$binary" | sed '1d' | wc -l | tr -d ' ')" = "5"
+            otool -L "$binary" | grep -F '/System/Library/Frameworks/Foundation.framework/Foundation' >/dev/null
+            otool -L "$binary" | grep -F '/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation' >/dev/null
+            otool -L "$binary" | grep -F '/usr/lib/libobjc.A.dylib' >/dev/null
+            otool -L "$binary" | grep -F '/usr/lib/libSystem.B.dylib' >/dev/null
+            if otool -L "$binary" | grep -E 'UIKit|CydiaSubstrate|libswift'; then
+              echo "Embedded carrier has a forbidden runtime dependency" >&2
+              exit 1
+            fi
+            if nm -u "$binary" | grep -E 'dispatch|dlopen|dlsym|NSUserDefaults|UIApplication|MSHook'; then
+              echo "Embedded carrier has a forbidden runtime symbol" >&2
+              exit 1
+            fi
+            strings -a "$binary" | grep -Fx 'FBTabBarViewController' >/dev/null
+            strings -a "$binary" | grep -Fx 'FBBookmarkMenuItem' >/dev/null
+            strings -a "$binary" | grep -Fx 'setMenuItems:' >/dev/null
+            strings -a "$binary" | grep -Fx 'bookmarkID' >/dev/null
+            strings -a "$binary" | grep -Fx '2392950137' >/dev/null
+          done
 
-          test "$(plutil -extract CFBundleExecutable raw "$f1_framework/Info.plist")" = "CleanFeedStageF0"
-          test "$(lipo -archs "$f1_binary")" = "arm64"
-          otool -D "$f1_binary" | grep -Fx '@rpath/CleanFeedStageF0.framework/CleanFeedStageF0' >/dev/null
-          test "$(otool -L "$f1_binary" | sed '1d' | wc -l | tr -d ' ')" = "5"
-          otool -L "$f1_binary" | grep -F '/System/Library/Frameworks/Foundation.framework/Foundation' >/dev/null
-          otool -L "$f1_binary" | grep -F '/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation' >/dev/null
-          otool -L "$f1_binary" | grep -F '/usr/lib/libobjc.A.dylib' >/dev/null
-          otool -L "$f1_binary" | grep -F '/usr/lib/libSystem.B.dylib' >/dev/null
-          if otool -L "$f1_binary" | grep -E 'UIKit|CydiaSubstrate|libswift'; then
-            echo "Embedded F1 has a forbidden runtime dependency" >&2
-            exit 1
-          fi
+          test "$(dwarfdump --uuid "$f1_binary" | awk '{print $2}')" = "$F1_CARRIER_UUID"
+          test "$(otool -s __TEXT __text "$f1_binary" | sed '1,2d' | shasum -a 256 | awk '{print $1}')" = \
+               "$F1_CARRIER_TEXT_SHA256"
           test "$(xcrun dyld_info -inits "$f1_binary" | grep -c '0x')" = "1"
-          if nm -u "$f1_binary" | grep -E 'dispatch|dlopen|dlsym|NSUserDefaults|UIApplication|MSHook'; then
-            echo "Embedded F1 has a forbidden runtime symbol" >&2
-            exit 1
-          fi
-          nm -u "$f1_binary" | grep -Fx '_method_setImplementation' >/dev/null
-          strings -a "$f1_binary" | grep -Fx 'FBTabBarViewController' >/dev/null
-          strings -a "$f1_binary" | grep -Fx 'FBBookmarkMenuItem' >/dev/null
-          strings -a "$f1_binary" | grep -Fx 'setMenuItems:' >/dev/null
-          strings -a "$f1_binary" | grep -Fx 'bookmarkID' >/dev/null
-          strings -a "$f1_binary" | grep -Fx '2392950137' >/dev/null
-          test "$(dwarfdump --uuid "$RUNNER_TEMP/f1-candidate/CleanFeedStageF0.framework/CleanFeedStageF0" | awk '{print $2}')" = \
+          test "$(dwarfdump --uuid "$RUNNER_TEMP/f1-control/CleanFeedStageF0.framework/CleanFeedStageF0" | awk '{print $2}')" = \
                "$(dwarfdump --uuid "$f1_binary" | awk '{print $2}')"
-          test "$(otool -s __TEXT __text "$RUNNER_TEMP/f1-candidate/CleanFeedStageF0.framework/CleanFeedStageF0" | sed '1,2d' | shasum -a 256 | awk '{print $1}')" = \
-               "$(otool -s __TEXT __text "$f1_binary" | sed '1,2d' | shasum -a 256 | awk '{print $1}')"
-          test "$(otool -s __TEXT __text "$f0_binary" | sed '1,2d' | shasum -a 256 | awk '{print $1}')" != \
-               "$(otool -s __TEXT __text "$f1_binary" | sed '1,2d' | shasum -a 256 | awk '{print $1}')"
+
+          test "$(xcrun dyld_info -inits "$f2_binary" | grep -c '0x')" = "2"
+          f1_init_line="$(xcrun dyld_info -inits "$f2_binary" | grep -n '_CleanFeedInitialize' | cut -d: -f1)"
+          f2_init_line="$(xcrun dyld_info -inits "$f2_binary" | grep -n '_CleanFeedProfileTabInitialize' | cut -d: -f1)"
+          test "$f1_init_line" -lt "$f2_init_line"
+          test "$(dwarfdump --uuid "$f2_binary" | awk '{print $2}')" = "$F2_CARRIER_UUID"
+          test "$(otool -s __TEXT __text "$f2_binary" | sed '1,2d' | shasum -a 256 | awk '{print $1}')" = \
+               "$F2_CARRIER_TEXT_SHA256"
+          nm -u "$f2_binary" | grep -Fx '_class_getClassMethod' >/dev/null
+          nm -u "$f2_binary" | grep -Fx '_object_getClass' >/dev/null
+          strings -a "$f2_binary" | grep -Fx 'FBNavigationItemSubnavRenderModel' >/dev/null
+          strings -a "$f2_binary" | grep -Fx 'FBNavigationItemSubnavItem' >/dev/null
+          strings -a "$f2_binary" | grep -Fx 'readyWithItems:selectedIndex:' >/dev/null
+          strings -a "$f2_binary" | grep -Fx 'itemId' >/dev/null
+          strings -a "$f2_binary" | grep -Fx 'REELS' >/dev/null
+          strings -a "$f2_binary" | grep -Fx '@32@0:8@16q24' >/dev/null
+          strings -a "$f2_binary" | grep -Fx '@16@0:8' >/dev/null
+          test "$(dwarfdump --uuid "$RUNNER_TEMP/f2-candidate/CleanFeedStageF0.framework/CleanFeedStageF0" | awk '{print $2}')" = \
+               "$(dwarfdump --uuid "$f2_binary" | awk '{print $2}')"
+          test "$(otool -s __TEXT __text "$RUNNER_TEMP/f2-candidate/CleanFeedStageF0.framework/CleanFeedStageF0" | sed '1,2d' | shasum -a 256 | awk '{print $1}')" = \
+               "$(otool -s __TEXT __text "$f2_binary" | sed '1,2d' | shasum -a 256 | awk '{print $1}')"
+          test "$(otool -s __TEXT __text "$f1_binary" | sed '1,2d' | shasum -a 256 | awk '{print $1}')" != \
+               "$(otool -s __TEXT __text "$f2_binary" | sed '1,2d' | shasum -a 256 | awk '{print $1}')"
 
           source_executable="$(plutil -extract CFBundleExecutable raw "$source_app/Info.plist")"
           control_executable="$(plutil -extract CFBundleExecutable raw "$control_app/Info.plist")"
@@ -332,6 +355,23 @@ jobs:
           diff -u \
             <(otool -L "$control_main" | sed '1d') \
             <(otool -L "$candidate_main" | sed '1d')
+
+          make_content_manifest() {
+            app="$1"
+            output="$2"
+            (
+              cd "$app"
+              find . -type f \
+                ! -path '*/_CodeSignature/*' \
+                ! -path './Frameworks/CleanFeedStageF0.framework/CleanFeedStageF0' \
+                -print0 \
+                | LC_ALL=C sort -z \
+                | xargs -0 shasum -a 256
+            ) > "$output"
+          }
+          make_content_manifest "$control_app" "$RUNNER_TEMP/f1-content.sha256"
+          make_content_manifest "$candidate_app" "$RUNNER_TEMP/f2-content.sha256"
+          diff -u "$RUNNER_TEMP/f1-content.sha256" "$RUNNER_TEMP/f2-content.sha256"
 
           source_uuid="$(dwarfdump --uuid "$source_main" | awk '{print $2}')"
           test "$source_uuid" = "$(dwarfdump --uuid "$control_main" | awk '{print $2}')"
@@ -362,28 +402,32 @@ jobs:
           ldid -h "$candidate_glow" 2>&1 | grep -F 'CDHash=' >/dev/null
           ldid -h "$candidate_app/Frameworks/CydiaSubstrate.framework/CydiaSubstrate" 2>&1 \
             | grep -F 'CDHash=' >/dev/null
-          ldid -h "$f0_binary" 2>&1 | grep -F 'CDHash=' >/dev/null
           ldid -h "$f1_binary" 2>&1 | grep -F 'CDHash=' >/dev/null
+          ldid -h "$f2_binary" 2>&1 | grep -F 'CDHash=' >/dev/null
 
           {
-            echo "### Verified Stage F0/F1 artifacts"
+            echo "### Verified Stage F1/F2 artifacts"
             shasum -a 256 "${{ github.workspace }}/${CONTROL_IPA}"
             shasum -a 256 "${{ github.workspace }}/${CANDIDATE_IPA}"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Create draft Stage F1 A/B release
+      - name: Create draft Stage F2 A/B release
         uses: softprops/action-gh-release@5be0e66d93ac7ed76da52eca8bb058f665c3a5fe # v2.4.2
         with:
-          tag_name: facebook-536-glow-framework-f1-main-tab-${{ github.run_id }}-${{ github.run_attempt }}
-          name: Facebook 536.0.0 — Glow Framework Stage F1 Main Tab
+          tag_name: facebook-536-glow-framework-f2-profile-tab-${{ github.run_id }}-${{ github.run_attempt }}
+          target_commitish: ${{ github.sha }}
+          name: Facebook 536.0.0 — Glow Framework Stage F2 Profile Tab
           body: |
-            One-hook A/B for exact Facebook 536.0.0 (810658357) and Glow 1.3.1, after Stage F0 passed launch, Login, and normal use on device.
+            Two-hook candidate for exact Facebook 536.0.0 (810658357) and Glow 1.3.1. The unchanged Stage F1 Apple-signed build passed launch, Login, normal use, and main-tab removal on a real device.
 
-            `Glow_Framework_StageF0_Control` contains the already proven inert framework. `Glow_Framework_StageF1_MainTab` uses the identical framework path and Info.plist, but adds exactly one ABI-guarded Objective-C hook at `FBTabBarViewController -setMenuItems:`. It removes only the exact bookmark item `2392950137` before Facebook derives its tab-bar model. It does not mutate a live tab bar, selected indexes, the feed, profile tabs, routes, preferences, or Glow.
+            `StageF1_MainTab_Control` is a reproducibility control rebuilt from the same Glow-only base. The literal device-passed F1 control remains unchanged at SHA-256 `0bf791e567b9e48e3ef91ab42765f03adb77b70d7e3a5414b508e964e55f1915`:
+            https://github.com/TolkachDima/Glow/releases/download/facebook-536-glow-framework-f1-main-tab-31343727347-1/Facebook_536.0.0_Glow_Framework_StageF1_MainTab_AppleSigned.ipa
 
-            Scope warning: in Facebook 536 this ID represents the combined Video Home/Watch surface, not a Reels-only bookmark. The candidate therefore removes the main Watch/Video shortcut together with Reels, while ordinary videos remain available elsewhere. Feed Reels, profile Reels tabs, and direct Reels routes are not blocked at this stage.
+            `StageF2_ProfileTab` preserves the exact F1 main-tab hook and adds one ABI-guarded atomic hook at `+[FBNavigationItemSubnavRenderModel readyWithItems:selectedIndex:]`. It removes exactly one `FBNavigationItemSubnavItem` whose `itemId` is `REELS`, remaps the selected index in the same factory call, and fails open on every unexpected model shape. In Facebook 536 this is the expected profile/page Reels subnav item; the shared factory means the exact item is removed from any subnav where Facebook uses that same ID.
 
-            Test the candidate first as a clean install: three cold launches, Login, confirm the Video/Watch shortcut is absent, open every remaining tab, foreground/background, and long-press a tab to confirm Glow settings still open. If it crashes, preserve the `.ips` and compare with the F0 control.
+            Scope warning: F1 still removes the combined Video Home/Watch main shortcut, not a Reels-only bookmark. F2 does not touch feed units, deep links, search, notifications, generic video players, Login, preferences, Glow, or Facebook binaries.
+
+            Test the candidate first as a clean install: three cold launches, Login/relaunch, confirm the Video/Watch main shortcut remains absent, open a person and Page profile and confirm the Reels subnav is absent, open every remaining tab, play an ordinary video, background/resume, and long-press a tab to confirm Glow settings still open. Preserve any `.ips` and reinstall the unchanged signed F1 control for comparison.
 
             Both files are pseudo-signed for TrollStore/AppSync. For normal installation, sign each final IPA independently with the same Apple Development certificate and provisioning profile while keeping bundle ID `com.facebook.Facebook`.
           files: |
