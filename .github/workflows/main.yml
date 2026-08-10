@@ -1,4 +1,4 @@
-name: Build Facebook Glow Framework Stage F0
+name: Build Facebook Glow Framework Stage F1
 
 on:
   workflow_dispatch:
@@ -21,12 +21,13 @@ env:
   GLOW_TEXT_SHA256: "10e8ed27726ba99c26d768ab48d6a645c605fe3acf29fb4cd4470caecfe5cc6d"
   CYAN_COMMIT: "740d3716dcd98c20c000f12cdb88f1f0b2a533a4"
   CYAN_SHA256: "ac2c49312b27c5717f2c5294eb875ba9f280875dd2fabb1c855ce7ba192b3ad2"
-  CONTROL_IPA: "Facebook_536.0.0_GlowOnly_F0_Control.ipa"
-  CANDIDATE_IPA: "Facebook_536.0.0_Glow_Framework_StageF0.ipa"
+  BASE_IPA: "Facebook_536.0.0_GlowOnly_F1_Base.ipa"
+  CONTROL_IPA: "Facebook_536.0.0_Glow_Framework_StageF0_Control.ipa"
+  CANDIDATE_IPA: "Facebook_536.0.0_Glow_Framework_StageF1_MainTab.ipa"
 
 jobs:
   build:
-    name: Build and verify Glow framework carrier A/B
+    name: Build and verify one-hook framework A/B
     runs-on: macos-latest
     permissions:
       contents: write
@@ -69,14 +70,17 @@ jobs:
           echo "$GLOW_DEB_SHA256  ${{ github.workspace }}/glow.deb" \
             | shasum -a 256 --check
 
-      - name: Build inert Stage F0 framework
+      - name: Build Stage F0 control and Stage F1 candidate frameworks
         shell: bash
         run: |
           set -euo pipefail
-          framework="$RUNNER_TEMP/CleanFeedStageF0.framework"
-          binary="$framework/CleanFeedStageF0"
-          mkdir -p "$framework"
-          cp main/F0/Info.plist "$framework/Info.plist"
+          control_framework="$RUNNER_TEMP/f0-control/CleanFeedStageF0.framework"
+          candidate_framework="$RUNNER_TEMP/f1-candidate/CleanFeedStageF0.framework"
+          control_binary="$control_framework/CleanFeedStageF0"
+          candidate_binary="$candidate_framework/CleanFeedStageF0"
+          mkdir -p "$control_framework" "$candidate_framework"
+          cp main/F0/Info.plist "$control_framework/Info.plist"
+          cp main/F0/Info.plist "$candidate_framework/Info.plist"
 
           xcrun --sdk iphoneos clang \
             -target arm64-apple-ios15.1 -Os \
@@ -84,22 +88,33 @@ jobs:
             -Wall -Wextra -Werror -dynamiclib \
             -Wl,-install_name,@rpath/CleanFeedStageF0.framework/CleanFeedStageF0 \
             -Wl,-dead_strip \
-            main/F0/Inert.c -o "$binary"
+            main/F0/Inert.c -o "$control_binary"
 
-          plutil -lint "$framework/Info.plist"
-          test "$(plutil -extract CFBundleExecutable raw "$framework/Info.plist")" = "CleanFeedStageF0"
-          test "$(plutil -extract CFBundlePackageType raw "$framework/Info.plist")" = "FMWK"
-          test "$(lipo -archs "$binary")" = "arm64"
-          otool -D "$binary" | grep -Fx '@rpath/CleanFeedStageF0.framework/CleanFeedStageF0' >/dev/null
-          test "$(otool -L "$binary" | sed '1d' | wc -l | tr -d ' ')" = "2"
-          otool -L "$binary" | grep -F '/usr/lib/libSystem.B.dylib' >/dev/null
-          if otool -L "$binary" | grep -E 'Foundation|UIKit|CydiaSubstrate|libswift'; then
+          xcrun --sdk iphoneos clang \
+            -target arm64-apple-ios15.1 -Os \
+            -fobjc-arc -fvisibility=hidden \
+            -Wall -Wextra -Werror -dynamiclib \
+            -Wl,-install_name,@rpath/CleanFeedStageF0.framework/CleanFeedStageF0 \
+            -Wl,-dead_strip \
+            main/F1/MainTab.m -framework Foundation \
+            -o "$candidate_binary"
+
+          cmp "$control_framework/Info.plist" "$candidate_framework/Info.plist"
+          plutil -lint "$control_framework/Info.plist"
+          test "$(plutil -extract CFBundleExecutable raw "$control_framework/Info.plist")" = "CleanFeedStageF0"
+          test "$(plutil -extract CFBundlePackageType raw "$control_framework/Info.plist")" = "FMWK"
+
+          test "$(lipo -archs "$control_binary")" = "arm64"
+          otool -D "$control_binary" | grep -Fx '@rpath/CleanFeedStageF0.framework/CleanFeedStageF0' >/dev/null
+          test "$(otool -L "$control_binary" | sed '1d' | wc -l | tr -d ' ')" = "2"
+          otool -L "$control_binary" | grep -F '/usr/lib/libSystem.B.dylib' >/dev/null
+          if otool -L "$control_binary" | grep -E 'Foundation|UIKit|CydiaSubstrate|libswift'; then
             echo "F0 has a forbidden runtime dependency" >&2
             exit 1
           fi
-          test -z "$(nm -u "$binary")"
-          test "$(xcrun dyld_info -inits "$binary" | grep -c '0x' || true)" = "0"
-          if otool -l "$binary" | grep -E '__mod_init_func|__init_offsets|__objc|__swift'; then
+          test -z "$(nm -u "$control_binary")"
+          test "$(xcrun dyld_info -inits "$control_binary" | grep -c '0x' || true)" = "0"
+          if otool -l "$control_binary" | grep -E '__mod_init_func|__init_offsets|__objc|__swift'; then
             echo "F0 must not contain initializers, Objective-C, or Swift metadata" >&2
             exit 1
           fi
@@ -107,6 +122,30 @@ jobs:
             echo "F0 source contains executable runtime behavior" >&2
             exit 1
           fi
+
+          test "$(lipo -archs "$candidate_binary")" = "arm64"
+          otool -D "$candidate_binary" | grep -Fx '@rpath/CleanFeedStageF0.framework/CleanFeedStageF0' >/dev/null
+          test "$(otool -L "$candidate_binary" | sed '1d' | wc -l | tr -d ' ')" = "5"
+          otool -L "$candidate_binary" | grep -F '/System/Library/Frameworks/Foundation.framework/Foundation' >/dev/null
+          otool -L "$candidate_binary" | grep -F '/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation' >/dev/null
+          otool -L "$candidate_binary" | grep -F '/usr/lib/libobjc.A.dylib' >/dev/null
+          otool -L "$candidate_binary" | grep -F '/usr/lib/libSystem.B.dylib' >/dev/null
+          if otool -L "$candidate_binary" | grep -E 'UIKit|CydiaSubstrate|libswift'; then
+            echo "F1 has a forbidden runtime dependency" >&2
+            exit 1
+          fi
+          test "$(xcrun dyld_info -inits "$candidate_binary" | grep -c '0x')" = "1"
+          if nm -u "$candidate_binary" | grep -E 'dispatch|dlopen|dlsym|NSUserDefaults|UIApplication|MSHook'; then
+            echo "F1 contains a forbidden runtime symbol" >&2
+            exit 1
+          fi
+          nm -u "$candidate_binary" | grep -Fx '_method_setImplementation' >/dev/null
+          strings -a "$candidate_binary" | grep -Fx 'FBTabBarViewController' >/dev/null
+          strings -a "$candidate_binary" | grep -Fx 'FBBookmarkMenuItem' >/dev/null
+          strings -a "$candidate_binary" | grep -Fx 'setMenuItems:' >/dev/null
+          strings -a "$candidate_binary" | grep -Fx 'bookmarkID' >/dev/null
+          strings -a "$candidate_binary" | grep -Fx '2392950137' >/dev/null
+          test "$(grep -c 'method_setImplementation' main/F1/MainTab.m)" = "1"
 
       - name: Install pinned packager
         shell: bash
@@ -124,25 +163,32 @@ jobs:
           test "$("$PIPX_BIN_DIR/cyan" --version)" = "cyan v1.4.4"
           echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
 
-      - name: Build Glow-only control
+      - name: Build shared Glow-only baseline
         shell: bash
         run: |
           set -euo pipefail
           cyan \
             -i "${{ github.workspace }}/facebook.ipa" \
-            -o "${{ github.workspace }}/${CONTROL_IPA}" \
+            -o "${{ github.workspace }}/${BASE_IPA}" \
             -f "${{ github.workspace }}/glow.deb" \
             -n "Facebook" -b "com.facebook.Facebook" \
             -u -w -e -s --overwrite
 
-      - name: Add inert framework to control
+      - name: Build independent Stage F0 and Stage F1 artifacts
         shell: bash
         run: |
           set -euo pipefail
           cyan \
-            -i "${{ github.workspace }}/${CONTROL_IPA}" \
+            -i "${{ github.workspace }}/${BASE_IPA}" \
+            -o "${{ github.workspace }}/${CONTROL_IPA}" \
+            -f "$RUNNER_TEMP/f0-control/CleanFeedStageF0.framework" \
+            -n "Facebook" -b "com.facebook.Facebook" \
+            -u -w -e -s --overwrite
+
+          cyan \
+            -i "${{ github.workspace }}/${BASE_IPA}" \
             -o "${{ github.workspace }}/${CANDIDATE_IPA}" \
-            -f "$RUNNER_TEMP/CleanFeedStageF0.framework" \
+            -f "$RUNNER_TEMP/f1-candidate/CleanFeedStageF0.framework" \
             -n "Facebook" -b "com.facebook.Facebook" \
             -u -w -e -s --overwrite
 
@@ -169,13 +215,13 @@ jobs:
           normalize_ipa "${{ github.workspace }}/${CONTROL_IPA}" control
           normalize_ipa "${{ github.workspace }}/${CANDIDATE_IPA}" candidate
 
-      - name: Verify A/B artifacts
+      - name: Verify Stage F0/F1 A/B artifacts
         shell: bash
         run: |
           set -euo pipefail
 
-          control_dir="$RUNNER_TEMP/f0-control"
-          candidate_dir="$RUNNER_TEMP/f0-candidate"
+          control_dir="$RUNNER_TEMP/f1-control-artifact"
+          candidate_dir="$RUNNER_TEMP/f1-candidate-artifact"
           source_dir="$RUNNER_TEMP/f0-source"
           mkdir -p "$control_dir" "$candidate_dir"
           unzip -tq "${{ github.workspace }}/${CONTROL_IPA}" >/dev/null
@@ -204,13 +250,19 @@ jobs:
             test ! -e "$app/Frameworks/ReelsBlocker.dylib"
             test ! -e "$app/Frameworks/FollowingOnly.dylib"
             test ! -e "$app/Frameworks/CleanFeed.dylib"
+            test -d "$app/Frameworks/CleanFeedStageF0.framework"
+            test -f "$app/Frameworks/CleanFeedStageF0.framework/CleanFeedStageF0"
           done
 
-          test ! -e "$control_app/Frameworks/CleanFeedStageF0.framework"
-          f0_framework="$candidate_app/Frameworks/CleanFeedStageF0.framework"
+          f0_framework="$control_app/Frameworks/CleanFeedStageF0.framework"
           f0_binary="$f0_framework/CleanFeedStageF0"
+          f1_framework="$candidate_app/Frameworks/CleanFeedStageF0.framework"
+          f1_binary="$f1_framework/CleanFeedStageF0"
           test -d "$f0_framework"
           test -f "$f0_binary"
+          test -d "$f1_framework"
+          test -f "$f1_binary"
+          cmp "$f0_framework/Info.plist" "$f1_framework/Info.plist"
           test ! -e "$candidate_app/Frameworks/CleanFeedStageF0.dylib"
           test "$(plutil -extract CFBundleExecutable raw "$f0_framework/Info.plist")" = "CleanFeedStageF0"
           test "$(lipo -archs "$f0_binary")" = "arm64"
@@ -223,8 +275,38 @@ jobs:
             echo "Embedded F0 is not inert" >&2
             exit 1
           fi
-          test "$(dwarfdump --uuid "$RUNNER_TEMP/CleanFeedStageF0.framework/CleanFeedStageF0" | awk '{print $2}')" = \
+          test "$(dwarfdump --uuid "$RUNNER_TEMP/f0-control/CleanFeedStageF0.framework/CleanFeedStageF0" | awk '{print $2}')" = \
                "$(dwarfdump --uuid "$f0_binary" | awk '{print $2}')"
+
+          test "$(plutil -extract CFBundleExecutable raw "$f1_framework/Info.plist")" = "CleanFeedStageF0"
+          test "$(lipo -archs "$f1_binary")" = "arm64"
+          otool -D "$f1_binary" | grep -Fx '@rpath/CleanFeedStageF0.framework/CleanFeedStageF0' >/dev/null
+          test "$(otool -L "$f1_binary" | sed '1d' | wc -l | tr -d ' ')" = "5"
+          otool -L "$f1_binary" | grep -F '/System/Library/Frameworks/Foundation.framework/Foundation' >/dev/null
+          otool -L "$f1_binary" | grep -F '/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation' >/dev/null
+          otool -L "$f1_binary" | grep -F '/usr/lib/libobjc.A.dylib' >/dev/null
+          otool -L "$f1_binary" | grep -F '/usr/lib/libSystem.B.dylib' >/dev/null
+          if otool -L "$f1_binary" | grep -E 'UIKit|CydiaSubstrate|libswift'; then
+            echo "Embedded F1 has a forbidden runtime dependency" >&2
+            exit 1
+          fi
+          test "$(xcrun dyld_info -inits "$f1_binary" | grep -c '0x')" = "1"
+          if nm -u "$f1_binary" | grep -E 'dispatch|dlopen|dlsym|NSUserDefaults|UIApplication|MSHook'; then
+            echo "Embedded F1 has a forbidden runtime symbol" >&2
+            exit 1
+          fi
+          nm -u "$f1_binary" | grep -Fx '_method_setImplementation' >/dev/null
+          strings -a "$f1_binary" | grep -Fx 'FBTabBarViewController' >/dev/null
+          strings -a "$f1_binary" | grep -Fx 'FBBookmarkMenuItem' >/dev/null
+          strings -a "$f1_binary" | grep -Fx 'setMenuItems:' >/dev/null
+          strings -a "$f1_binary" | grep -Fx 'bookmarkID' >/dev/null
+          strings -a "$f1_binary" | grep -Fx '2392950137' >/dev/null
+          test "$(dwarfdump --uuid "$RUNNER_TEMP/f1-candidate/CleanFeedStageF0.framework/CleanFeedStageF0" | awk '{print $2}')" = \
+               "$(dwarfdump --uuid "$f1_binary" | awk '{print $2}')"
+          test "$(otool -s __TEXT __text "$RUNNER_TEMP/f1-candidate/CleanFeedStageF0.framework/CleanFeedStageF0" | sed '1,2d' | shasum -a 256 | awk '{print $1}')" = \
+               "$(otool -s __TEXT __text "$f1_binary" | sed '1,2d' | shasum -a 256 | awk '{print $1}')"
+          test "$(otool -s __TEXT __text "$f0_binary" | sed '1,2d' | shasum -a 256 | awk '{print $1}')" != \
+               "$(otool -s __TEXT __text "$f1_binary" | sed '1,2d' | shasum -a 256 | awk '{print $1}')"
 
           source_executable="$(plutil -extract CFBundleExecutable raw "$source_app/Info.plist")"
           control_executable="$(plutil -extract CFBundleExecutable raw "$control_app/Info.plist")"
@@ -233,16 +315,23 @@ jobs:
           control_main="$control_app/$control_executable"
           candidate_main="$candidate_app/$candidate_executable"
 
-          test "$(otool -L "$control_main" | grep -Fc '@rpath/Glow.dylib')" = "1"
-          test "$(otool -L "$control_main" | grep -Fc '@rpath/CleanFeedStageF0.framework/CleanFeedStageF0')" = "0"
-          test "$(otool -L "$candidate_main" | grep -Fc '@rpath/Glow.dylib')" = "1"
-          test "$(otool -L "$candidate_main" | grep -Fc '@rpath/CleanFeedStageF0.framework/CleanFeedStageF0')" = "1"
-          otool -L "$candidate_main" | grep -F '@rpath/Glow.dylib' | grep -F 'weak' >/dev/null
-          otool -L "$candidate_main" | grep -F '@rpath/CleanFeedStageF0.framework/CleanFeedStageF0' \
-            | grep -F 'weak' >/dev/null
-          glow_line="$(otool -L "$candidate_main" | grep -n '@rpath/Glow.dylib' | cut -d: -f1)"
-          f0_line="$(otool -L "$candidate_main" | grep -n '@rpath/CleanFeedStageF0.framework/CleanFeedStageF0' | cut -d: -f1)"
-          test "$glow_line" -lt "$f0_line"
+          test "$(otool -L "$source_main" | grep -Fc '@rpath/CleanFeedStageF0.framework/CleanFeedStageF0')" = "0"
+          for main in "$control_main" "$candidate_main"; do
+            test "$(otool -L "$main" | grep -Fc '@rpath/FBSharedFramework.framework/FBSharedFramework')" = "1"
+            test "$(otool -L "$main" | grep -Fc '@rpath/Glow.dylib')" = "1"
+            test "$(otool -L "$main" | grep -Fc '@rpath/CleanFeedStageF0.framework/CleanFeedStageF0')" = "1"
+            otool -L "$main" | grep -F '@rpath/Glow.dylib' | grep -F 'weak' >/dev/null
+            otool -L "$main" | grep -F '@rpath/CleanFeedStageF0.framework/CleanFeedStageF0' \
+              | grep -F 'weak' >/dev/null
+            shared_line="$(otool -L "$main" | grep -n '@rpath/FBSharedFramework.framework/FBSharedFramework' | cut -d: -f1)"
+            glow_line="$(otool -L "$main" | grep -n '@rpath/Glow.dylib' | cut -d: -f1)"
+            carrier_line="$(otool -L "$main" | grep -n '@rpath/CleanFeedStageF0.framework/CleanFeedStageF0' | cut -d: -f1)"
+            test "$shared_line" -lt "$glow_line"
+            test "$glow_line" -lt "$carrier_line"
+          done
+          diff -u \
+            <(otool -L "$control_main" | sed '1d') \
+            <(otool -L "$candidate_main" | sed '1d')
 
           source_uuid="$(dwarfdump --uuid "$source_main" | awk '{print $2}')"
           test "$source_uuid" = "$(dwarfdump --uuid "$control_main" | awk '{print $2}')"
@@ -274,24 +363,27 @@ jobs:
           ldid -h "$candidate_app/Frameworks/CydiaSubstrate.framework/CydiaSubstrate" 2>&1 \
             | grep -F 'CDHash=' >/dev/null
           ldid -h "$f0_binary" 2>&1 | grep -F 'CDHash=' >/dev/null
+          ldid -h "$f1_binary" 2>&1 | grep -F 'CDHash=' >/dev/null
 
           {
-            echo "### Verified Stage F0 artifacts"
+            echo "### Verified Stage F0/F1 artifacts"
             shasum -a 256 "${{ github.workspace }}/${CONTROL_IPA}"
             shasum -a 256 "${{ github.workspace }}/${CANDIDATE_IPA}"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Create draft A/B release
+      - name: Create draft Stage F1 A/B release
         uses: softprops/action-gh-release@5be0e66d93ac7ed76da52eca8bb058f665c3a5fe # v2.4.2
         with:
-          tag_name: facebook-536-glow-framework-f0-${{ github.run_id }}-${{ github.run_attempt }}
-          name: Facebook 536.0.0 — Glow Framework Stage F0
+          tag_name: facebook-536-glow-framework-f1-main-tab-${{ github.run_id }}-${{ github.run_attempt }}
+          name: Facebook 536.0.0 — Glow Framework Stage F1 Main Tab
           body: |
-            Loader-isolation A/B for exact Facebook 536.0.0 (810658357) and Glow 1.3.1.
+            One-hook A/B for exact Facebook 536.0.0 (810658357) and Glow 1.3.1, after Stage F0 passed launch, Login, and normal use on device.
 
-            `GlowOnly_F0_Control` contains pinned stock Glow only. `Glow_Framework_StageF0` is built from that control and adds one inert framework executable with no `.dylib` suffix, no initializer, no Objective-C, no hooks, and no preferences. It does not remove Reels or recommendations yet.
+            `Glow_Framework_StageF0_Control` contains the already proven inert framework. `Glow_Framework_StageF1_MainTab` uses the identical framework path and Info.plist, but adds exactly one ABI-guarded Objective-C hook at `FBTabBarViewController -setMenuItems:`. It removes only the exact bookmark item `2392950137` before Facebook derives its tab-bar model. It does not mutate a live tab bar, selected indexes, the feed, profile tabs, routes, preferences, or Glow.
 
-            Test the candidate first as a clean install: three cold launches, Login, foreground/background, and long-press a Facebook tab to confirm Glow settings still open. If it crashes, preserve the `.ips` and test the control separately.
+            Scope warning: in Facebook 536 this ID represents the combined Video Home/Watch surface, not a Reels-only bookmark. The candidate therefore removes the main Watch/Video shortcut together with Reels, while ordinary videos remain available elsewhere. Feed Reels, profile Reels tabs, and direct Reels routes are not blocked at this stage.
+
+            Test the candidate first as a clean install: three cold launches, Login, confirm the Video/Watch shortcut is absent, open every remaining tab, foreground/background, and long-press a tab to confirm Glow settings still open. If it crashes, preserve the `.ips` and compare with the F0 control.
 
             Both files are pseudo-signed for TrollStore/AppSync. For normal installation, sign each final IPA independently with the same Apple Development certificate and provisioning profile while keeping bundle ID `com.facebook.Facebook`.
           files: |
