@@ -1,4 +1,4 @@
-name: Build Facebook Glow Framework Stage F4
+name: Build Facebook Glow Framework Stage F5
 
 on:
   workflow_dispatch:
@@ -19,23 +19,24 @@ env:
   GLOW_DEB_SHA256: "5ef3af7d5291b13cf012ecb0bffa9b7723d437a6590466b5da2ea67feb0f39b4"
   GLOW_UUID: "DC7AB27A-D449-31E1-8217-25269E00E2A9"
   GLOW_TEXT_SHA256: "10e8ed27726ba99c26d768ab48d6a645c605fe3acf29fb4cd4470caecfe5cc6d"
-  F3_CONTROL_COMMIT: "2ba5b444bbbe92fe7c389f7ceb5dc7c8103c692a"
+  F4_CONTROL_COMMIT: "e13e4041366feae1d5c76b3d56aa1566586ba001"
   F2_SOURCE_SHA256: "8024b0d7d5ba2556f68daabaa0b6e2b688038b7942fb46f8aeead674285bcb92"
   F3_MAIN_SOURCE_SHA256: "cda795cd634e6c32a917bbf9766b7d210818c3ee89e7a558be8d78d279e3da59"
-  F3_CARRIER_UUID: "03E9C85A-EDF1-3128-BC69-5F500C5F81E1"
-  F3_CARRIER_TEXT_SHA256: "71cc4b8999c818791a52b78a18396115862ba5545351d6a500ac6fc9bf0e5cc4"
   F4_SOURCE_SHA256: "7221cf2c6440085e9d966ccf80e98792c775b32019bd2fcede87784283b68e24"
   F4_CARRIER_UUID: "2AE8EF46-15E3-3CBD-83B4-48B1DEFFAAEE"
   F4_CARRIER_TEXT_SHA256: "0634ab6c93c9a04f7061cddf23dfb1f19498f9db05bf05fef5c2a5e501e8894f"
+  F5_SOURCE_SHA256: "37d94e9507eef493b5589668133c203036bd9ad31eedba21acb3141281d8b993"
+  F5_CARRIER_UUID: "3CCB81C5-F824-3B6E-9FED-C41ED96B9BFF"
+  F5_CARRIER_TEXT_SHA256: "05d487042ce3059419c0ac1086eae6b16410027ebbc04f977382de2795b43108"
   CYAN_COMMIT: "740d3716dcd98c20c000f12cdb88f1f0b2a533a4"
   CYAN_SHA256: "ac2c49312b27c5717f2c5294eb875ba9f280875dd2fabb1c855ce7ba192b3ad2"
-  BASE_IPA: "Facebook_536.0.0_GlowOnly_F4_Base.ipa"
-  CONTROL_IPA: "Facebook_536.0.0_Glow_Framework_StageF3_Control.ipa"
-  CANDIDATE_IPA: "Facebook_536.0.0_Glow_Framework_StageF4_Marketplace_Ads_Gate.ipa"
+  BASE_IPA: "Facebook_536.0.0_GlowOnly_F5_Base.ipa"
+  CONTROL_IPA: "Facebook_536.0.0_Glow_Framework_StageF4_Marketplace_Ads_Gate_Control.ipa"
+  CANDIDATE_IPA: "Facebook_536.0.0_Glow_Framework_StageF5_Single_Video.ipa"
 
 jobs:
   build:
-    name: Build and verify Marketplace Ads Gate framework A/B
+    name: Build and verify Single Video framework A/B
     runs-on: macos-latest
     permissions:
       contents: write
@@ -57,7 +58,7 @@ jobs:
             | shasum -a 256 --check
           unzip -tq "${{ github.workspace }}/facebook.ipa" >/dev/null
 
-          source_dir="$RUNNER_TEMP/f4-source"
+          source_dir="$RUNNER_TEMP/f5-source"
           mkdir -p "$source_dir"
           unzip -q "${{ github.workspace }}/facebook.ipa" -d "$source_dir"
           app_path="$(find "$source_dir/Payload" -maxdepth 1 -type d -name '*.app' -print -quit)"
@@ -79,26 +80,30 @@ jobs:
           echo "$GLOW_DEB_SHA256  ${{ github.workspace }}/glow.deb" \
             | shasum -a 256 --check
 
-      - name: Build Stage F3 control and Stage F4 candidate frameworks
+      - name: Build Stage F4 control and Stage F5 candidate frameworks
         shell: bash
         run: |
           set -euo pipefail
-          control_framework="$RUNNER_TEMP/f3-control/CleanFeedStageF0.framework"
-          candidate_framework="$RUNNER_TEMP/f4-candidate/CleanFeedStageF0.framework"
+          control_framework="$RUNNER_TEMP/f4-control/CleanFeedStageF0.framework"
+          candidate_framework="$RUNNER_TEMP/f5-candidate/CleanFeedStageF0.framework"
           control_binary="$control_framework/CleanFeedStageF0"
           candidate_binary="$candidate_framework/CleanFeedStageF0"
-          control_main_source="$RUNNER_TEMP/F3ControlMainTab.m"
-          control_profile_source="$RUNNER_TEMP/F3ControlProfileTab.m"
+          control_main_source="$RUNNER_TEMP/F4ControlMainTab.m"
+          control_profile_source="$RUNNER_TEMP/F4ControlProfileTab.m"
+          control_marketplace_source="$RUNNER_TEMP/F4ControlMarketplaceAdsGate.m"
           mkdir -p "$control_framework" "$candidate_framework"
           cp main/F0/Info.plist "$control_framework/Info.plist"
           cp main/F0/Info.plist "$candidate_framework/Info.plist"
-          git -C main show "${F3_CONTROL_COMMIT}:F1/MainTab.m" > "$control_main_source"
-          git -C main show "${F3_CONTROL_COMMIT}:F2/ProfileTab.m" > "$control_profile_source"
+          git -C main show "${F4_CONTROL_COMMIT}:F1/MainTab.m" > "$control_main_source"
+          git -C main show "${F4_CONTROL_COMMIT}:F2/ProfileTab.m" > "$control_profile_source"
+          git -C main show "${F4_CONTROL_COMMIT}:F4/MarketplaceAdsGate.m" > "$control_marketplace_source"
           echo "$F3_MAIN_SOURCE_SHA256  $control_main_source" | shasum -a 256 --check
           echo "$F2_SOURCE_SHA256  $control_profile_source" | shasum -a 256 --check
+          echo "$F4_SOURCE_SHA256  $control_marketplace_source" | shasum -a 256 --check
           echo "$F3_MAIN_SOURCE_SHA256  main/F1/MainTab.m" | shasum -a 256 --check
           echo "$F2_SOURCE_SHA256  main/F2/ProfileTab.m" | shasum -a 256 --check
           echo "$F4_SOURCE_SHA256  main/F4/MarketplaceAdsGate.m" | shasum -a 256 --check
+          echo "$F5_SOURCE_SHA256  main/F5/SingleVideo.m" | shasum -a 256 --check
 
           xcrun --sdk iphoneos clang \
             -target arm64-apple-ios15.1 -Os \
@@ -106,7 +111,8 @@ jobs:
             -Wall -Wextra -Werror -dynamiclib \
             -Wl,-install_name,@rpath/CleanFeedStageF0.framework/CleanFeedStageF0 \
             -Wl,-dead_strip \
-            "$control_main_source" "$control_profile_source" -framework Foundation \
+            "$control_main_source" "$control_profile_source" "$control_marketplace_source" \
+            -framework Foundation \
             -o "$control_binary"
 
           xcrun --sdk iphoneos clang \
@@ -116,6 +122,7 @@ jobs:
             -Wl,-install_name,@rpath/CleanFeedStageF0.framework/CleanFeedStageF0 \
             -Wl,-dead_strip \
             main/F1/MainTab.m main/F2/ProfileTab.m main/F4/MarketplaceAdsGate.m \
+            main/F5/SingleVideo.m \
             -framework Foundation \
             -o "$candidate_binary"
 
@@ -148,28 +155,32 @@ jobs:
             strings -a "$binary" | grep -Fx '2392950137' >/dev/null
           done
 
-          if nm -u "$control_binary" | grep -E 'dispatch|dyld|class_getImageName'; then
-            echo "Stage F3 control unexpectedly contains the F4 MobileConfig surface" >&2
+          if strings -a "$control_binary" | grep -Fx 'FBVideoHomeShortsVDDExperimentConfiguration'; then
+            echo "Stage F4 control unexpectedly contains the F5 single-video surface" >&2
             exit 1
           fi
 
-          test "$(xcrun dyld_info -inits "$control_binary" | grep -c '0x')" = "2"
+          test "$(xcrun dyld_info -inits "$control_binary" | grep -c '0x')" = "3"
           control_main_init_line="$(xcrun dyld_info -inits "$control_binary" | grep -n '_CleanFeedInitialize' | cut -d: -f1)"
           control_profile_init_line="$(xcrun dyld_info -inits "$control_binary" | grep -n '_CleanFeedProfileTabInitialize' | cut -d: -f1)"
+          control_marketplace_init_line="$(xcrun dyld_info -inits "$control_binary" | grep -n '_CleanFeedMarketplaceAdsInitialize' | cut -d: -f1)"
           test "$control_main_init_line" -lt "$control_profile_init_line"
-          test "$(dwarfdump --uuid "$control_binary" | awk '{print $2}')" = "$F3_CARRIER_UUID"
+          test "$control_profile_init_line" -lt "$control_marketplace_init_line"
+          test "$(dwarfdump --uuid "$control_binary" | awk '{print $2}')" = "$F4_CARRIER_UUID"
           test "$(otool -s __TEXT __text "$control_binary" | sed '1,2d' | shasum -a 256 | awk '{print $1}')" = \
-               "$F3_CARRIER_TEXT_SHA256"
+               "$F4_CARRIER_TEXT_SHA256"
 
-          test "$(xcrun dyld_info -inits "$candidate_binary" | grep -c '0x')" = "3"
+          test "$(xcrun dyld_info -inits "$candidate_binary" | grep -c '0x')" = "4"
           main_init_line="$(xcrun dyld_info -inits "$candidate_binary" | grep -n '_CleanFeedInitialize' | cut -d: -f1)"
           profile_init_line="$(xcrun dyld_info -inits "$candidate_binary" | grep -n '_CleanFeedProfileTabInitialize' | cut -d: -f1)"
           marketplace_init_line="$(xcrun dyld_info -inits "$candidate_binary" | grep -n '_CleanFeedMarketplaceAdsInitialize' | cut -d: -f1)"
+          single_video_init_line="$(xcrun dyld_info -inits "$candidate_binary" | grep -n '_CleanFeedSingleVideoInitialize' | cut -d: -f1)"
           test "$main_init_line" -lt "$profile_init_line"
           test "$profile_init_line" -lt "$marketplace_init_line"
-          test "$(dwarfdump --uuid "$candidate_binary" | awk '{print $2}')" = "$F4_CARRIER_UUID"
+          test "$marketplace_init_line" -lt "$single_video_init_line"
+          test "$(dwarfdump --uuid "$candidate_binary" | awk '{print $2}')" = "$F5_CARRIER_UUID"
           test "$(otool -s __TEXT __text "$candidate_binary" | sed '1,2d' | shasum -a 256 | awk '{print $1}')" = \
-               "$F4_CARRIER_TEXT_SHA256"
+               "$F5_CARRIER_TEXT_SHA256"
           nm -u "$candidate_binary" | grep -Fx '_class_getClassMethod' >/dev/null
           # shellcheck disable=SC2016
           nm -u "$candidate_binary" | grep -F '_OBJC_CLASS_$_NSUserDefaults' >/dev/null
@@ -196,17 +207,21 @@ jobs:
           strings -a "$candidate_binary" | grep -Fx '/FBSharedFramework.framework/FBSharedFramework' >/dev/null
           strings -a "$candidate_binary" | grep -Fx 'isSafe' >/dev/null
           strings -a "$candidate_binary" | grep -Fx 'value' >/dev/null
+          strings -a "$candidate_binary" | grep -Fx 'FBVideoHomeShortsVDDExperimentConfiguration' >/dev/null
+          strings -a "$candidate_binary" | grep -Fx 'isChainingDisabled' >/dev/null
+          strings -a "$candidate_binary" | grep -Fx 'B16@0:8' >/dev/null
           test "$(grep -c 'method_setImplementation' main/F1/MainTab.m)" = "1"
           test "$(grep -c 'method_setImplementation' main/F2/ProfileTab.m)" = "1"
           test "$(grep -c 'method_setImplementation' main/F4/MarketplaceAdsGate.m)" = "2"
+          test "$(grep -c 'method_setImplementation' main/F5/SingleVideo.m)" = "1"
 
       - name: Install pinned packager
         shell: bash
         run: |
           set -euo pipefail
           brew install ldid
-          export PIPX_HOME="$RUNNER_TEMP/f4-pipx-home"
-          export PIPX_BIN_DIR="$RUNNER_TEMP/f4-pipx-bin"
+          export PIPX_HOME="$RUNNER_TEMP/f5-pipx-home"
+          export PIPX_BIN_DIR="$RUNNER_TEMP/f5-pipx-bin"
           mkdir -p "$PIPX_HOME" "$PIPX_BIN_DIR"
           curl --fail --location --retry 3 \
             "https://github.com/asdfzxcvbn/pyzule-rw/archive/${CYAN_COMMIT}.zip" \
@@ -227,21 +242,21 @@ jobs:
             -n "Facebook" -b "com.facebook.Facebook" \
             -u -w -e -s --overwrite
 
-      - name: Build independent Stage F3 and Stage F4 artifacts
+      - name: Build independent Stage F4 and Stage F5 artifacts
         shell: bash
         run: |
           set -euo pipefail
           cyan \
             -i "${{ github.workspace }}/${BASE_IPA}" \
             -o "${{ github.workspace }}/${CONTROL_IPA}" \
-            -f "$RUNNER_TEMP/f3-control/CleanFeedStageF0.framework" \
+            -f "$RUNNER_TEMP/f4-control/CleanFeedStageF0.framework" \
             -n "Facebook" -b "com.facebook.Facebook" \
             -u -w -e -s --overwrite
 
           cyan \
             -i "${{ github.workspace }}/${BASE_IPA}" \
             -o "${{ github.workspace }}/${CANDIDATE_IPA}" \
-            -f "$RUNNER_TEMP/f4-candidate/CleanFeedStageF0.framework" \
+            -f "$RUNNER_TEMP/f5-candidate/CleanFeedStageF0.framework" \
             -n "Facebook" -b "com.facebook.Facebook" \
             -u -w -e -s --overwrite
 
@@ -253,7 +268,7 @@ jobs:
           normalize_ipa() {
             ipa="$1"
             label="$2"
-            unpacked="$RUNNER_TEMP/f4-normalize-$label"
+            unpacked="$RUNNER_TEMP/f5-normalize-$label"
             normalized="${ipa%.ipa}.normalized.ipa"
             mkdir -p "$unpacked"
             unzip -q "$ipa" -d "$unpacked"
@@ -268,14 +283,14 @@ jobs:
           normalize_ipa "${{ github.workspace }}/${CONTROL_IPA}" control
           normalize_ipa "${{ github.workspace }}/${CANDIDATE_IPA}" candidate
 
-      - name: Verify Stage F3/F4 A/B artifacts
+      - name: Verify Stage F4/F5 A/B artifacts
         shell: bash
         run: |
           set -euo pipefail
 
-          control_dir="$RUNNER_TEMP/f4-control-artifact"
-          candidate_dir="$RUNNER_TEMP/f4-candidate-artifact"
-          source_dir="$RUNNER_TEMP/f4-source"
+          control_dir="$RUNNER_TEMP/f5-control-artifact"
+          candidate_dir="$RUNNER_TEMP/f5-candidate-artifact"
+          source_dir="$RUNNER_TEMP/f5-source"
           mkdir -p "$control_dir" "$candidate_dir"
           unzip -tq "${{ github.workspace }}/${CONTROL_IPA}" >/dev/null
           unzip -tq "${{ github.workspace }}/${CANDIDATE_IPA}" >/dev/null
@@ -307,17 +322,17 @@ jobs:
             test -f "$app/Frameworks/CleanFeedStageF0.framework/CleanFeedStageF0"
           done
 
-          f3_framework="$control_app/Frameworks/CleanFeedStageF0.framework"
-          f3_binary="$f3_framework/CleanFeedStageF0"
-          f4_framework="$candidate_app/Frameworks/CleanFeedStageF0.framework"
+          f4_framework="$control_app/Frameworks/CleanFeedStageF0.framework"
           f4_binary="$f4_framework/CleanFeedStageF0"
-          test -d "$f3_framework"
-          test -f "$f3_binary"
+          f5_framework="$candidate_app/Frameworks/CleanFeedStageF0.framework"
+          f5_binary="$f5_framework/CleanFeedStageF0"
           test -d "$f4_framework"
           test -f "$f4_binary"
-          cmp "$f3_framework/Info.plist" "$f4_framework/Info.plist"
+          test -d "$f5_framework"
+          test -f "$f5_binary"
+          cmp "$f4_framework/Info.plist" "$f5_framework/Info.plist"
           test ! -e "$candidate_app/Frameworks/CleanFeedStageF0.dylib"
-          for binary in "$f3_binary" "$f4_binary"; do
+          for binary in "$f4_binary" "$f5_binary"; do
             test "$(lipo -archs "$binary")" = "arm64"
             otool -D "$binary" | grep -Fx '@rpath/CleanFeedStageF0.framework/CleanFeedStageF0' >/dev/null
             test "$(otool -L "$binary" | sed '1d' | wc -l | tr -d ' ')" = "5"
@@ -339,16 +354,6 @@ jobs:
             strings -a "$binary" | grep -Fx 'bookmarkID' >/dev/null
             strings -a "$binary" | grep -Fx '2392950137' >/dev/null
           done
-
-          test "$(xcrun dyld_info -inits "$f3_binary" | grep -c '0x')" = "2"
-          f3_main_init_line="$(xcrun dyld_info -inits "$f3_binary" | grep -n '_CleanFeedInitialize' | cut -d: -f1)"
-          f3_profile_init_line="$(xcrun dyld_info -inits "$f3_binary" | grep -n '_CleanFeedProfileTabInitialize' | cut -d: -f1)"
-          test "$f3_main_init_line" -lt "$f3_profile_init_line"
-          test "$(dwarfdump --uuid "$f3_binary" | awk '{print $2}')" = "$F3_CARRIER_UUID"
-          test "$(otool -s __TEXT __text "$f3_binary" | sed '1,2d' | shasum -a 256 | awk '{print $1}')" = \
-               "$F3_CARRIER_TEXT_SHA256"
-          test "$(dwarfdump --uuid "$RUNNER_TEMP/f3-control/CleanFeedStageF0.framework/CleanFeedStageF0" | awk '{print $2}')" = \
-               "$(dwarfdump --uuid "$f3_binary" | awk '{print $2}')"
 
           test "$(xcrun dyld_info -inits "$f4_binary" | grep -c '0x')" = "3"
           f4_main_init_line="$(xcrun dyld_info -inits "$f4_binary" | grep -n '_CleanFeedInitialize' | cut -d: -f1)"
@@ -382,12 +387,31 @@ jobs:
           strings -a "$f4_binary" | grep -Fx '@24@0:8@16' >/dev/null
           strings -a "$f4_binary" | grep -Fx 'mp_home_data_fetch_2025:should_gate_out_ad_queries_until_user_scroll' >/dev/null
           strings -a "$f4_binary" | grep -Fx 'mp_home_data_fetch_2025:get_scroll_distance_for_ads_query' >/dev/null
-          test "$(dwarfdump --uuid "$RUNNER_TEMP/f4-candidate/CleanFeedStageF0.framework/CleanFeedStageF0" | awk '{print $2}')" = \
+          test "$(dwarfdump --uuid "$RUNNER_TEMP/f4-control/CleanFeedStageF0.framework/CleanFeedStageF0" | awk '{print $2}')" = \
                "$(dwarfdump --uuid "$f4_binary" | awk '{print $2}')"
-          test "$(otool -s __TEXT __text "$RUNNER_TEMP/f4-candidate/CleanFeedStageF0.framework/CleanFeedStageF0" | sed '1,2d' | shasum -a 256 | awk '{print $1}')" = \
+          test "$(otool -s __TEXT __text "$RUNNER_TEMP/f4-control/CleanFeedStageF0.framework/CleanFeedStageF0" | sed '1,2d' | shasum -a 256 | awk '{print $1}')" = \
                "$(otool -s __TEXT __text "$f4_binary" | sed '1,2d' | shasum -a 256 | awk '{print $1}')"
-          test "$(otool -s __TEXT __text "$f3_binary" | sed '1,2d' | shasum -a 256 | awk '{print $1}')" != \
-               "$(otool -s __TEXT __text "$f4_binary" | sed '1,2d' | shasum -a 256 | awk '{print $1}')"
+
+          test "$(xcrun dyld_info -inits "$f5_binary" | grep -c '0x')" = "4"
+          f5_main_init_line="$(xcrun dyld_info -inits "$f5_binary" | grep -n '_CleanFeedInitialize' | cut -d: -f1)"
+          f5_profile_init_line="$(xcrun dyld_info -inits "$f5_binary" | grep -n '_CleanFeedProfileTabInitialize' | cut -d: -f1)"
+          f5_marketplace_init_line="$(xcrun dyld_info -inits "$f5_binary" | grep -n '_CleanFeedMarketplaceAdsInitialize' | cut -d: -f1)"
+          f5_single_video_init_line="$(xcrun dyld_info -inits "$f5_binary" | grep -n '_CleanFeedSingleVideoInitialize' | cut -d: -f1)"
+          test "$f5_main_init_line" -lt "$f5_profile_init_line"
+          test "$f5_profile_init_line" -lt "$f5_marketplace_init_line"
+          test "$f5_marketplace_init_line" -lt "$f5_single_video_init_line"
+          test "$(dwarfdump --uuid "$f5_binary" | awk '{print $2}')" = "$F5_CARRIER_UUID"
+          test "$(otool -s __TEXT __text "$f5_binary" | sed '1,2d' | shasum -a 256 | awk '{print $1}')" = \
+               "$F5_CARRIER_TEXT_SHA256"
+          strings -a "$f5_binary" | grep -Fx 'FBVideoHomeShortsVDDExperimentConfiguration' >/dev/null
+          strings -a "$f5_binary" | grep -Fx 'isChainingDisabled' >/dev/null
+          strings -a "$f5_binary" | grep -Fx 'B16@0:8' >/dev/null
+          test "$(dwarfdump --uuid "$RUNNER_TEMP/f5-candidate/CleanFeedStageF0.framework/CleanFeedStageF0" | awk '{print $2}')" = \
+               "$(dwarfdump --uuid "$f5_binary" | awk '{print $2}')"
+          test "$(otool -s __TEXT __text "$RUNNER_TEMP/f5-candidate/CleanFeedStageF0.framework/CleanFeedStageF0" | sed '1,2d' | shasum -a 256 | awk '{print $1}')" = \
+               "$(otool -s __TEXT __text "$f5_binary" | sed '1,2d' | shasum -a 256 | awk '{print $1}')"
+          test "$(otool -s __TEXT __text "$f4_binary" | sed '1,2d' | shasum -a 256 | awk '{print $1}')" != \
+               "$(otool -s __TEXT __text "$f5_binary" | sed '1,2d' | shasum -a 256 | awk '{print $1}')"
 
           source_executable="$(plutil -extract CFBundleExecutable raw "$source_app/Info.plist")"
           control_executable="$(plutil -extract CFBundleExecutable raw "$control_app/Info.plist")"
@@ -427,9 +451,9 @@ jobs:
                 | xargs -0 shasum -a 256
             ) > "$output"
           }
-          make_content_manifest "$control_app" "$RUNNER_TEMP/f3-content.sha256"
-          make_content_manifest "$candidate_app" "$RUNNER_TEMP/f4-content.sha256"
-          diff -u "$RUNNER_TEMP/f3-content.sha256" "$RUNNER_TEMP/f4-content.sha256"
+          make_content_manifest "$control_app" "$RUNNER_TEMP/f4-content.sha256"
+          make_content_manifest "$candidate_app" "$RUNNER_TEMP/f5-content.sha256"
+          diff -u "$RUNNER_TEMP/f4-content.sha256" "$RUNNER_TEMP/f5-content.sha256"
 
           source_uuid="$(dwarfdump --uuid "$source_main" | awk '{print $2}')"
           test "$source_uuid" = "$(dwarfdump --uuid "$control_main" | awk '{print $2}')"
@@ -460,31 +484,31 @@ jobs:
           ldid -h "$candidate_glow" 2>&1 | grep -F 'CDHash=' >/dev/null
           ldid -h "$candidate_app/Frameworks/CydiaSubstrate.framework/CydiaSubstrate" 2>&1 \
             | grep -F 'CDHash=' >/dev/null
-          ldid -h "$f3_binary" 2>&1 | grep -F 'CDHash=' >/dev/null
           ldid -h "$f4_binary" 2>&1 | grep -F 'CDHash=' >/dev/null
+          ldid -h "$f5_binary" 2>&1 | grep -F 'CDHash=' >/dev/null
 
           {
-            echo "### Verified Stage F3/F4 artifacts"
+            echo "### Verified Stage F4/F5 artifacts"
             shasum -a 256 "${{ github.workspace }}/${CONTROL_IPA}"
             shasum -a 256 "${{ github.workspace }}/${CANDIDATE_IPA}"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Create draft Stage F4 A/B release
+      - name: Create draft Stage F5 A/B release
         uses: softprops/action-gh-release@5be0e66d93ac7ed76da52eca8bb058f665c3a5fe # v2.4.2
         with:
-          tag_name: facebook-536-glow-framework-f4-marketplace-ads-gate-${{ github.run_id }}-${{ github.run_attempt }}
+          tag_name: facebook-536-glow-framework-f5-single-video-${{ github.run_id }}-${{ github.run_attempt }}
           target_commitish: ${{ github.sha }}
-          name: Facebook 536.0.0 — Glow Framework Stage F4 Marketplace Ads Gate
+          name: Facebook 536.0.0 — Glow Framework Stage F5 Single Video
           body: |
-            Minimal Marketplace candidate for exact Facebook 536.0.0 (810658357) and Glow 1.3.1, built directly on the device-tested Stage F3 behavior.
+            Minimal single-video candidate for exact Facebook 536.0.0 (810658357) and Glow 1.3.1, built directly on Stage F4.
 
-            Stage F4 keeps all Stage F3 Home, main-tab, and profile behavior unchanged. It adds two exact, ABI-checked overrides on Facebook's `RCTMobileConfigNative`: `mp_home_data_fetch_2025:should_gate_out_ad_queries_until_user_scroll` returns `true`, and `mp_home_data_fetch_2025:get_scroll_distance_for_ads_query` returns the safe integer value `2147483647`. Facebook's originals are called first, their object shapes are validated, and every other MobileConfig key is returned unchanged.
+            Stage F5 keeps the Stage F4 Home, main-tab, profile, and Marketplace changes unchanged. It adds one exact scalar hook on Facebook's `FBVideoHomeShortsVDDExperimentConfiguration -isChainingDisabled` (`B16@0:8`) and returns `YES`.
 
-            Static Hermes tracing shows these two values keep the Marketplace Ads, Themed Ads, and Boosted Listing Ads companion queries gated, including after scrolling. Organic Marketplace pagination, routes, Search, filters, product details, Saved, Inbox, selling, and user listings are not intercepted. There is no Relay/GraphQL response patch, network cancellation, UI-array filtering, Following redirect, lazy framework load, or extra dylib.
+            This is Facebook's final native vertical-viewer chaining decision. Its value is passed into the Shorts/VDD surface configuration and auto-advance eligibility. The selected/root video remains intact, while the viewer is instructed not to construct or advance to a next-video chain. There is no gesture interception, pager-array mutation, fetch cancellation, intent-struct patch, UIKit hook, extra dylib, or new framework.
 
-            Scope warning: this stage targets the three known Marketplace ad-query companions. It does not re-rank organic listings, make Marketplace chronological or subscriptions-only, remove every recommendation module, or prove that a sponsored tile can never arrive inside the organic response.
+            Scope warning: the hook applies to every Shorts/VDD entry point using this exact Facebook 536 configuration, not only videos opened from News Feed. It does not remove inline videos from Home or prevent a harmless rubber-band gesture on the single remaining card. A separate legacy full-screen viewer may require a later isolated stage if device testing finds one.
 
-            Test with three cold launches and Login/relaunch. In Marketplace, refresh and scroll through at least three pagination cycles; organic listings must continue while no Sponsored, Ad, Promoted, or Boosted card appears. Open a product and return, then test Search, filters/location, Saved, Inbox/message seller, Sell/create draft, Your listings, external Marketplace links, repeated tab switching, and background/resume. Recheck the Stage F3 Home/Profile behavior and preserve any `.ips` on failure.
+            Test with three cold launches and Login/relaunch. Open a vertical video from Home, confirm the selected video plays from the expected position, then swipe up and down at least three times and let playback finish: no different video should appear or auto-advance. Verify Back restores feed position, and test comments, share, menu, portrait/landscape, background/resume, ordinary inline video, Marketplace pagination, and the prior Home/Profile behavior. Preserve any `.ips` on failure.
 
             Both files are pseudo-signed for TrollStore/AppSync. For normal installation, sign each final IPA independently with the same Apple Development certificate and provisioning profile while keeping bundle ID `com.facebook.Facebook`.
           files: |
