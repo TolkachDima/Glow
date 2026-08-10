@@ -5,7 +5,7 @@
 // Facebook 536 exposes one combined Video Home/Watch root, not a Reels-only bookmark.
 static NSString *const CleanFeedBlockedBookmarkID = @"2392950137";
 
-@protocol CleanFeedBookmarkMenuItem <NSObject>
+@protocol CleanFeedMenuItem <NSObject>
 - (NSString *)bookmarkID;
 @end
 
@@ -13,6 +13,17 @@ typedef void (*CleanFeedSetMenuItemsIMP)(id, SEL, NSArray *);
 
 static CleanFeedSetMenuItemsIMP CleanFeedOriginalSetMenuItems;
 static Class CleanFeedBookmarkMenuItemClass;
+static Class CleanFeedNativeMenuItemClass;
+
+static void CleanFeedEnableGlowFilters(void) {
+    NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:@"com.dvntm.glow"];
+
+    // Glow already owns these model filters. Persistently enable them instead of
+    // duplicating its private FBMemModelObject hook in this carrier.
+    for (NSString *key in @[@"noAds", @"noRecs", @"noReels", @"noPYMK", @"noStoryPYMK"]) {
+        [defaults setBool:YES forKey:key];
+    }
+}
 
 static NSArray *CleanFeedFilteredMenuItems(NSArray *menuItems) {
     if (![menuItems isKindOfClass:NSArray.class] || menuItems.count < 2) {
@@ -25,8 +36,10 @@ static NSArray *CleanFeedFilteredMenuItems(NSArray *menuItems) {
     for (id item in menuItems) {
         BOOL shouldRemove = NO;
 
-        if ([item isKindOfClass:CleanFeedBookmarkMenuItemClass]) {
-            NSString *bookmarkID = [(id<CleanFeedBookmarkMenuItem>)item bookmarkID];
+        Class itemClass = object_getClass(item);
+        if (itemClass == CleanFeedBookmarkMenuItemClass
+            || itemClass == CleanFeedNativeMenuItemClass) {
+            NSString *bookmarkID = [(id<CleanFeedMenuItem>)item bookmarkID];
             shouldRemove = [bookmarkID isKindOfClass:NSString.class]
                 && [bookmarkID isEqualToString:CleanFeedBlockedBookmarkID];
         }
@@ -53,9 +66,12 @@ static void CleanFeedSetMenuItems(id self, SEL selector, NSArray *menuItems) {
 __attribute__((constructor, used))
 static void CleanFeedInitialize(void) {
     @autoreleasepool {
+        CleanFeedEnableGlowFilters();
+
         Class tabControllerClass = objc_lookUpClass("FBTabBarViewController");
         Class bookmarkItemClass = objc_lookUpClass("FBBookmarkMenuItem");
-        if (tabControllerClass == Nil || bookmarkItemClass == Nil) {
+        Class nativeItemClass = objc_lookUpClass("FBNativeMenuItem");
+        if (tabControllerClass == Nil || bookmarkItemClass == Nil || nativeItemClass == Nil) {
             return;
         }
 
@@ -63,14 +79,18 @@ static void CleanFeedInitialize(void) {
         SEL bookmarkSelector = sel_registerName("bookmarkID");
         Method setterMethod = class_getInstanceMethod(tabControllerClass, setterSelector);
         Method bookmarkMethod = class_getInstanceMethod(bookmarkItemClass, bookmarkSelector);
-        if (setterMethod == NULL || bookmarkMethod == NULL) {
+        Method nativeBookmarkMethod = class_getInstanceMethod(nativeItemClass, bookmarkSelector);
+        if (setterMethod == NULL || bookmarkMethod == NULL || nativeBookmarkMethod == NULL) {
             return;
         }
 
         const char *setterEncoding = method_getTypeEncoding(setterMethod);
         const char *bookmarkEncoding = method_getTypeEncoding(bookmarkMethod);
+        const char *nativeBookmarkEncoding = method_getTypeEncoding(nativeBookmarkMethod);
         if (setterEncoding == NULL || strcmp(setterEncoding, "v24@0:8@16") != 0
-            || bookmarkEncoding == NULL || strcmp(bookmarkEncoding, "@16@0:8") != 0) {
+            || bookmarkEncoding == NULL || strcmp(bookmarkEncoding, "@16@0:8") != 0
+            || nativeBookmarkEncoding == NULL
+            || strcmp(nativeBookmarkEncoding, "@16@0:8") != 0) {
             return;
         }
 
@@ -81,6 +101,7 @@ static void CleanFeedInitialize(void) {
 
         // Publish all state before replacing the implementation.
         CleanFeedBookmarkMenuItemClass = bookmarkItemClass;
+        CleanFeedNativeMenuItemClass = nativeItemClass;
         CleanFeedOriginalSetMenuItems = (CleanFeedSetMenuItemsIMP)currentImplementation;
         method_setImplementation(setterMethod, (IMP)CleanFeedSetMenuItems);
     }
