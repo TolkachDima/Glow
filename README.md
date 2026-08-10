@@ -41,11 +41,11 @@ The class is required to come from `FBSharedFramework`, and the method and ABI
 must match Facebook 536 exactly. Any mismatch fails open without installing the
 hook.
 
-Static tracing shows this is the final decision passed into the vertical
-surface configuration alongside its paging/snapping state and into auto-advance
-eligibility. The root story/video is carried separately. Consequently, the
-selected video remains playable, but Facebook's native viewer is instructed not
-to build or advance to a following video.
+Static tracing shows this value is consumed while constructing the vertical
+Shorts/VDD surface and by its auto-advance/fetch policy. The root story/video is
+carried separately. The intended native no-chain behavior therefore keeps the
+selected video while preventing construction or advancement to a following
+video.
 
 This stage does not intercept gestures, mutate pager arrays, cancel fetches,
 patch the large intent struct, or hook UIKit. The single scalar method is the
@@ -56,8 +56,9 @@ only new runtime change.
 The change applies to every entry point that uses this exact Shorts/VDD
 configuration, not only videos opened from News Feed. It does not remove inline
 videos from Home. A one-card viewer may still rubber-band when swiped, but it
-must not reveal another video. A separate legacy full-screen viewer is left
-untouched unless device testing proves it also needs an isolated later stage.
+must not reveal another video. Generic or legacy full-screen viewers that do not
+consult this exact configuration are left untouched unless device testing proves
+that one needs an isolated later stage.
 
 ## Reproducible A/B build
 
